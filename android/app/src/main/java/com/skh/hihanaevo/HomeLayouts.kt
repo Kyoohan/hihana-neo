@@ -447,7 +447,7 @@ private fun ExamTile(today: LocalDate, schedule: List<HanaScheduleEntry>, modifi
     }
 }
 
-/** 게시판 — 클래스룸 칸처럼 학생공지 최신 글 세 개(안 읽은 글은 굵게). 글을 누르면 그 글, 칸의 나머지는 목록. */
+/** 게시판 — 클래스룸 칸처럼 다섯 게시판을 합친 최신 글 세 개(안 읽은 글은 굵게, 아래 줄에 어느 게시판인지). 글을 누르면 그 글, 칸의 나머지는 목록. */
 @Composable
 private fun BoardTile(posts: List<HanaBoardPost>, onOpenPost: (HanaBoardPost) -> Unit, onOpenList: () -> Unit, modifier: Modifier) {
     val context = LocalContext.current
@@ -473,7 +473,7 @@ private fun BoardTile(posts: List<HanaBoardPost>, onOpenPost: (HanaBoardPost) ->
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    listOfNotNull(BoardCategory.STUDENT_NOTICE.label, prettyPortalDate(post.date)).joinToString(" · "),
+                    listOfNotNull(BoardCategory.of(post)?.label, prettyPortalDate(post.date)).joinToString(" · "),
                     style = MaterialTheme.typography.labelSmall,
                     color = onPageVariantColor(),
                     maxLines = 1,

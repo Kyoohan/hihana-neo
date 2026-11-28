@@ -82,6 +82,8 @@ const SYSTEM = `너는 한국 고등학교 포털 공지를 학생에게 요약�
 - 본문이 '첨부파일을 확인하라'는 말뿐이라 새 정보가 없으면, 한줄에 '자세한 내용은 첨부파일 참고'처럼 사실대로 쓰고 글머리표는 비운다.
 - 대상, 날짜·시간, 장소, 해야 할 일, 마감, 준비물을 우선한다.
 - 인사말, 감사 표현, 제도 배경 설명은 뺀다.
+- 링크 주소(http로 시작하는 주소, forms.gle·bit.ly 같은 짧은 주소 포함)는 한줄·글머리표 어디에도 옮겨 쓰지 않는다. 앱이 본문을 함께
+  보여 주므로, 신청 방법이 링크면 '본문 링크로 신청'처럼 말로만 쓴다.
 - 글에 없는 내용은 지어내지 않는다. 날짜와 숫자는 본문 그대로 옮긴다.
 - 각 글머리표는 한 가지만 담은 짧은 한 문장(공백 포함 40자 이내)으로, 존댓말 없이 '~함', '~해야 함'처럼 끝낸다.
   두 가지를 한 줄에 이어 붙이지 말고, 담을 게 많으면 덜 중요한 것(문의처·배경 설명)을 뺀다.
@@ -141,7 +143,8 @@ export default {
     const source = images.length > 0 ? `${title}\n${text}\n${images.join("\n")}` : `${title}\n${text}`;
     const key = "v8:" + (await sha256(source));
     const hit = await env.SUMMARIES.get<Summary>(key, "json");
-    if (hit) return json({ ...hit, cached: true });
+    // 이미 만든 요약도 링크를 걷어 내고 돌려줍니다 — 키(v8)를 올려 다시 만들면 글마다 Opus 를 또 불러야 해서.
+    if (hit) return json({ ...stripLinks(hit), cached: true });
 
     const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
     const hour = Math.floor(Date.now() / 3_600_000);
@@ -201,6 +204,7 @@ export default {
     // 글에 날짜 표현이 하나도 없으면 일정은 버립니다 — 날짜 없는 클래스룸 공지('조 편성', '주제를 정해 두세요')에도 모델이
     // 글 작성일을 일정 날짜로 지어내 '미적분2 조별 학습' 같은 오늘 일정이 생겼습니다.
     if (!hasDateHint(`${title}\n${content}`)) summary.events = [];
+    summary = stripLinks(summary);
     await env.SUMMARIES.put(key, JSON.stringify({ ...summary, model: by }), { expirationTtl: KEEP_SECONDS });
     return json({ ...summary, model: by, cached: false });
   },
@@ -294,6 +298,31 @@ interface SummaryEvent {
 }
 
 const MAX_EVENTS = 10;
+
+/** 링크 주소 — http(s)://… , www.… , 'forms.gle/abc' 처럼 앞이 없는 짧은 주소. 닫는 괄호는 주소에 넣지 않습니다. */
+const LINK = /https?:\/\/[^\s)\]>]+|www\.[^\s)\]>]+|\b(?:[a-z0-9-]+\.)+(?:com|net|org|kr|gle|ly|me|io|co|gl|link|page)\/[^\s)\]>]*/gi;
+/** 주소를 빼고 나면 남는 게 없는 줄 — '신청 링크', '링크', '주소 참고'. */
+const LINK_ONLY = /^(?:신청\s*)?(?:링크|주소)(?:\s*참고)?\.?$/;
+
+/**
+ * 요약에서 링크 주소를 걷어 냅니다 — 프롬프트로 막아도 모델이 신청 주소를 옮겨 적는 일이 있어(2026-11-28 사용자 제보) 한 번 더 거릅니다.
+ * 주소는 '링크'라는 말로 바꿔 문장이 끊기지 않게 하고('forms.gle/x 로 신청' → '링크로 신청'), 괄호 속 주소는 통째로 빼며,
+ * 주소뿐이던 글머리표('신청 링크: https://…')는 버립니다.
+ */
+function stripLinks<T extends { line: string; points: string[] }>(s: T): T {
+  const clean = (v: string) =>
+    v
+      .replace(LINK, "링크")
+      .replace(/\s*[(\[]\s*링크\s*[)\]]/g, "")
+      .replace(/(링크|주소|URL)\s*[:：]?\s*링크/gi, "$1")
+      .replace(/링크\s+(?=(?:로|으로|를|에서|에|은|는|이|가)(?:\s|$|[,.]))/g, "링크")
+      .replace(/\s{2,}/g, " ")
+      .replace(/[\s,:：]+$/, "")
+      .trim();
+  const points = s.points.map(clean).filter((p) => p.length > 1 && !LINK_ONLY.test(p));
+  const line = clean(s.line);
+  return { ...s, line: line && !LINK_ONLY.test(line) ? line : (points[0] ?? line), points };
+}
 
 /** "한줄: …", "- …", "일정: …" 줄을 뽑습니다. 모델이 형식을 조금 어겨도(굵게 표시, 번호 등) 최대한 살립니다. */
 function parse(raw: string): Summary | null {
@@ -752,6 +781,8 @@ const BRIEF_SYSTEM = `너는 한국 기숙형 고등학교 학생에게 아침 �
 - 날짜는 목록에 붙은 요일·오늘 기준 말을 그대로 써서 '오늘', '내일', '모레' 또는 '토요일(10/24)'처럼 말한다. 요일을 직접 세지 않는다. 중요 줄의 날짜 칸만 YYYY-MM-DD 로 쓴다.
 - 목록에 없는 일정·준비물·시험 범위를 지어내지 않는다. 일정 이름은 목록의 말을 그대로 쓰되 길면 줄인다.
 - 오늘 일정에 휴업일·공휴일·방학·귀가가 있으면 수업 목록은 무시하고 수업 이야기를 하지 않는다. 수업 목록이 비어 있어도 그렇다.
+- 오늘이 토요일·일요일이면 수업이 없는 게 당연하므로 '오늘은 수업이 없어요' 같은 말을 제목·브리핑 어디에도 쓰지 않는다.
+  브리핑은 오늘 일정과 이번 주에 챙길 것부터 시작한다.
 - 브리핑 첫 문장에서 오늘 수업 과목을 시간 순서로 한 번씩 말한다. 같은 과목이 연달아 있으면 한 번만, 교시 번호·시각은 쓰지 않고
   과목 이름은 목록 그대로 쓴다. 예) '오늘은 인공지능을 위한 선형대수학, 심화 영어 독해Ⅰ, 확률과 통계, AP일반물리Ⅰ 수업이 있어요.'
   공강·빈 시간은 말하지 않는다. 제목에는 수업을 늘어놓지 않는다.
@@ -813,16 +844,18 @@ async function brief(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const when = i.end && i.end > i.date ? `${label(i.date)}~${label(i.end)}` : label(i.date);
     return `- ${when}${i.time ? ` ${i.time}` : ""} | ${i.kind || "일정"} | ${i.title}${i.from ? ` (${i.from})` : ""}`;
   });
+  // 주말엔 수업 칸 자체를 '주말'로 — '(없음)'을 주면 모델이 '오늘은 수업이 없어요'를 꼭 넣었습니다(2026-11-28 사용자 제보).
+  const weekend = weekday === "토" || weekday === "일";
   const prompt = `오늘: ${date} (${weekday})
 오늘 수업:
-${classes.length ? classes.map((c) => `- ${c}`).join("\n") : "(없음)"}
+${classes.length ? classes.map((c) => `- ${c}`).join("\n") : weekend ? "(주말 — 수업 이야기는 하지 않는다)" : "(없음)"}
 일정(오늘부터 7일):
 ${lines.length ? lines.join("\n") : "(없음)"}`;
 
   // Claude(Haiku)가 먼저 — 키가 없거나 실패·거절이거나 형식이 깨지면 예전처럼 Gemma 가 답합니다.
   // Haiku 는 low 에서도 생각에 많이 써(시험 때 출력 1,500~2,000, 한도 2,000 에서는 답이 빈 적이 있음) 넉넉히 — 다 써도 1회 약 $0.003.
   const claudeRaw = await askClaude(env, BRIEF_MODEL, BRIEF_SYSTEM, prompt, 6000);
-  const fromClaude = claudeRaw ? parseBrief(claudeRaw, date) : null;
+  const fromClaude = claudeRaw ? parseBrief(claudeRaw, date, weekend && classes.length === 0) : null;
   if (claudeRaw && !fromClaude) console.error("claude brief unparsable", claudeRaw.slice(0, 300));
   if (fromClaude) return json({ ...fromClaude, model: BRIEF_MODEL });
 
@@ -843,7 +876,7 @@ ${lines.length ? lines.join("\n") : "(없음)"}`;
     console.error("brief ai failed", e);
     return json({ error: "ai_failed" }, 502);
   }
-  const parsed = parseBrief(raw, date);
+  const parsed = parseBrief(raw, date, weekend && classes.length === 0);
   if (!parsed) {
     console.error("brief unparsable", raw.slice(0, 500));
     return json({ error: "empty" }, 502);
@@ -851,8 +884,14 @@ ${lines.length ? lines.join("\n") : "(없음)"}`;
   return json({ ...parsed, model: MODEL });
 }
 
-/** "제목: …", "브리핑: …"(다음 줄까지 이어질 수 있음), "중요: 날짜 | 이름 | 설명" 을 뽑습니다. 7일 밖의 날짜는 버립니다. */
-function parseBrief(raw: string, today: string): { headline: string; body: string; highlights: BriefHighlight[] } | null {
+/** 주말에 빼는 문장 — '오늘은 수업이 없어요', '수업이 없는 주말이에요' 처럼 수업이 없다는 말. */
+const NO_CLASS = /수업\s*(?:은|이)?\s*(?:없|안\s*하)/;
+
+/**
+ * "제목: …", "브리핑: …"(다음 줄까지 이어질 수 있음), "중요: 날짜 | 이름 | 설명" 을 뽑습니다. 7일 밖의 날짜는 버립니다.
+ * [noClassWeekend] 면 프롬프트를 어기고 쓴 '수업이 없다'는 문장을 걷어 냅니다 — 주말에 수업이 없는 건 당연한 말이라.
+ */
+function parseBrief(raw: string, today: string, noClassWeekend = false): { headline: string; body: string; highlights: BriefHighlight[] } | null {
   // 형식 예시의 꺾쇠·괄호까지 따라 쓴 답(<제목>, <2026-10-25>) — 양끝 감싼 것을 벗깁니다.
   const unwrap = (v: string) => {
     const t = v.trim();
@@ -891,7 +930,14 @@ function parseBrief(raw: string, today: string): { headline: string; body: strin
     if (inBody) body.push(unwrap(l));
   }
   if (!headline || body.length === 0) return null;
-  return { headline: headline.slice(0, 60), body: body.join(" ").slice(0, 400), highlights };
+  let text = body.join(" ");
+  if (noClassWeekend) {
+    // 문장 단위로 나눠 수업이 없다는 문장만 뺍니다. 다 빠지면 일정이 없다는 뜻이라 그 말로.
+    const kept = (text.match(/[^.!?。]+[.!?。]?/g) ?? [text]).map((t) => t.trim()).filter((t) => t && !NO_CLASS.test(t));
+    text = kept.join(" ") || "이번 주는 큰 마감이 없어요.";
+    if (NO_CLASS.test(headline)) headline = highlights[0]?.title ?? "오늘 챙길 일정이 없어요";
+  }
+  return { headline: headline.slice(0, 60), body: text.slice(0, 400), highlights };
 }
 
 // MARK: - 급식 특식 고르기

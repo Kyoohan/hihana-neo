@@ -173,7 +173,8 @@ final class MorningBrief {
         let deadlines = input.items.filter { $0.deadline && !isExam($0) }.count
         let todayCount = input.items.filter { $0.daysFrom(today) == 0 }.count
         let headline = top.first.map { "\(relativeDay(today, $0.date)) \($0.title)" }
-            ?? (input.classes.isEmpty ? "오늘은 수업이 없어요" : "오늘 수업 \(input.classes.count)개")
+            // 주말엔 수업이 없는 게 당연해 그 말 대신 — 챙길 일정이 없다는 것만.
+            ?? (!input.classes.isEmpty ? "오늘 수업 \(input.classes.count)개" : today.weekday >= 6 ? "오늘 챙길 일정이 없어요" : "오늘은 수업이 없어요")
         var parts: [String] = []
         if todayCount > 0 { parts.append("오늘 일정 \(todayCount)개") }
         if exams > 0 { parts.append("7일 안에 시험·수행평가 \(exams)개") }

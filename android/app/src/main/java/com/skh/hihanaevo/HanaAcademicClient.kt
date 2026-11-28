@@ -89,6 +89,24 @@ enum class BoardCategory(val bmtIdx: Int, val label: String) {
     /** 가정통신문만 추가 필터(bdField10=2)가 필요합니다. */
     val extraParams: List<Pair<String, String>>
         get() = if (this == HOME_LETTER) listOf("bdField10" to "2") else emptyList()
+
+    companion object {
+        fun of(post: HanaBoardPost): BoardCategory? = entries.find { it.bmtIdx == post.bmtIdx }
+
+        /**
+         * 홈 게시판 칸·타임라인용 — 다섯 게시판 목록을 올린 시각 최신순으로 하나로 합칩니다. 게시판마다 맨 위에 고정 공지가 있어
+         * 목록 순서를 그대로 이으면 오래된 고정 글이 앞에 서므로 시각으로 다시 줄 세웁니다. 같은 글은 한 번만.
+         */
+        fun merge(lists: List<List<HanaBoardPost>>): List<HanaBoardPost> =
+            lists.flatten().distinctBy { it.bmtIdx to it.bdIdx }.sortedByDescending { sortKey(it.date) }
+
+        /** "2026-11-28 22:18" 을 자리 맞춘 글자로 — 시각이 없으면 그날 00:00, 날짜를 못 읽으면 맨 뒤. */
+        private fun sortKey(raw: String?): String {
+            val m = raw?.let { Regex("(\\d{4})[-.](\\d{1,2})[-.](\\d{1,2})(?:[ T](\\d{1,2}):(\\d{2}))?").find(it) } ?: return ""
+            val (y, mo, d, h, mi) = m.destructured
+            return "%s-%02d-%02d %02d:%s".format(y, mo.toInt(), d.toInt(), h.toIntOrNull() ?: 0, mi.ifEmpty { "00" })
+        }
+    }
 }
 
 // MARK: - JSON 헬퍼

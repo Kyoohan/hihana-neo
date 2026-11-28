@@ -27,7 +27,7 @@ internal object LiveDay {
      * 실시간 일정의 하루 시작(2026-11-25 사용자 요청) — 평일은 8시(등교 및 조회)부터, 아침시간은 뺍니다. 주말·휴일은 12시부터로,
      * 12:00~13:30(1타임 전)을 점심시간으로 보여 줍니다. 그 밖에 8시 전에 시작하는 '수업 없음'은 8시부터. 위젯은 그대로.
      */
-    fun trimMorning(blocks: List<Block>): List<Block> = blocks.flatMap { b ->
+    fun trimMorning(blocks: List<Block>): List<Block> = dropCarry(blocks).flatMap { b ->
         val kind = b.kind as? BlockKind.GapKind ?: return@flatMap listOf(b)
         val eight = b.start.toLocalDate().atTime(8, 0)
         val noon = b.start.toLocalDate().atTime(12, 0)
@@ -43,6 +43,20 @@ internal object LiveDay {
                 listOf(Block(BlockKind.BlankKind, b.start, eight), Block(b.kind, eight, b.end))
             else -> listOf(b)
         }
+    }
+
+    /**
+     * 전날 심야면학이 자정을 넘겨 오늘 맨 앞에 붙은 부분(그 뒤 새벽 빈 시간까지)은 오늘 하루에서 빼고 빈 시간으로 둡니다 —
+     * 어제 하루의 끝입니다. 넣어 두면 오늘 막대가 어젯밤 23:50 부터 시작해 하루 전체가 눌려 보였습니다(2026-11-28, iPad·Now Bar).
+     * 자정 뒤 그 시간에는 [LiveActivity] 가 어제 하루를 이어서 보여 줍니다. 맨 앞이 빈 시간이 아니고 첫 빈 시간이 8시 전에
+     * 시작할 때만(= 자정을 넘긴 일정) 손댑니다.
+     */
+    private fun dropCarry(blocks: List<Block>): List<Block> {
+        val firstBlank = blocks.indexOfFirst { it.isBlank }
+        if (firstBlank <= 0) return blocks
+        val blank = blocks[firstBlank]
+        if (!blank.start.isBefore(blank.start.toLocalDate().atTime(8, 0))) return blocks
+        return listOf(Block(BlockKind.BlankKind, blocks.first().start, blank.end)) + blocks.drop(firstBlank + 1)
     }
 
     /** 블록 → 구간(블록타임은 한 구간). */
@@ -136,6 +150,10 @@ internal object LiveDay {
         }
         return out
     }
+
+    /** [now] 가 든 구간 — [segs] 는 [trimMorning] 으로 잘라 낸 하루에서 만든 것이어야 빈 시간(주말 12시 전 등)이 빈 구간으로 나옵니다. */
+    fun segmentAt(segs: List<LiveSeg>, now: LocalDateTime): LiveSeg? =
+        segs.firstOrNull { !it.start.isAfter(now) && now.isBefore(it.end) }
 
     /** 지금 위치(천분율). */
     fun progress(segs: List<LiveSeg>, now: LocalDateTime): Int {

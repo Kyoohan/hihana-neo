@@ -8,6 +8,19 @@ data class ChangelogEntry(val version: String, val items: List<String>)
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        "15.4",
+        listOf(
+            "홈: 게시판 칸에 학생공지뿐 아니라 다섯 게시판의 새 글을 최신순으로 — 글마다 어느 게시판인지 함께",
+            "타임라인: 자정을 넘는 심야면학이 24시에서 잘리던 문제",
+            "타임라인: 주말에도 21:00~21:30 간식 시간",
+            "타임라인: 아래 바의 타임라인을 누르면 언제나 지금 시각으로",
+            "Now Bar: 주말 오전에 제목 없는 '6:50 – 12:00' 알림이 뜨던 문제",
+            "Now Bar: 어젯밤 심야면학이 다음 날 하루에 섞여 보이던 문제",
+            "아침 브리핑: 주말엔 '오늘은 수업이 없어요'를 넣지 않음",
+            "AI 요약: 링크 주소는 요약에 넣지 않음",
+        ),
+    ),
+    ChangelogEntry(
         "15.3",
         listOf(
             "타임라인: 아래 바의 타임라인을 다시 누르면 지금 시각으로",

@@ -139,7 +139,7 @@ final class AppModel {
             week = JSONCache.read(TimetableWeek.self, "timetable_latest")?.value
             schedule = AcademicRepository.cachedSchedule()
             HomeStaySchedule.remember(schedule)
-            homeBoardPosts = AcademicRepository.cachedBoard(.studentNotice) ?? []
+            homeBoardPosts = BoardCategory.merge(BoardCategory.allCases.map { AcademicRepository.cachedBoard($0) ?? [] })
             alims = markLocalRead(AcademicRepository.cachedAlim())
             alimUnread = alims.filter { !$0.read }.count
             for d in -1...13 { let day = today.adding(days: d); if let m = MealCache.load(day) { mealDays[day.iso] = m } }
@@ -401,7 +401,8 @@ final class AppModel {
             let posts = try await AcademicRepository.board(category, force: force)
             guard category == boardCategory else { return }
             boardPosts = posts
-            if category == .studentNotice { homeBoardPosts = posts }
+            // 홈 칸은 다섯 게시판을 합친 것 — 방금 받은 게시판을 받아 둔 나머지와 다시 합칩니다(네트워크 없이).
+            homeBoardPosts = BoardCategory.merge(BoardCategory.allCases.map { $0 == category ? posts : (AcademicRepository.cachedBoard($0) ?? []) })
             refreshBoardCounts(fetchAll: false)
             Task { await summarizer.prefetch(posts) }
         } catch let e as PortalError where e.needsAccount {
@@ -418,14 +419,28 @@ final class AppModel {
         Task { await loadBoard(force: false) }
     }
 
+    /// 홈 칸·타임라인용 — 다섯 게시판(학생공지·교과공지·가정통신문·우정학사공지·학생게시판)을 함께 받아 최신순으로 합칩니다.
+    /// 게시판 탭과 같은 캐시라 대부분 네트워크를 타지 않습니다. 한 게시판이 실패하면 그 게시판은 받아 둔 목록으로.
     func loadHomeBoard(force: Bool) async {
         if isDemo { return }
         homeBoardLoading = true
         defer { homeBoardLoading = false }
-        if let posts = try? await AcademicRepository.board(.studentNotice, force: force) {
-            homeBoardPosts = posts
-            Task { await summarizer.prefetch(posts) }
+        func fetch(_ c: BoardCategory) async -> [HanaBoardPost] {
+            (try? await AcademicRepository.board(c, force: force)) ?? AcademicRepository.cachedBoard(c) ?? []
         }
+        async let a = fetch(.studentNotice)
+        async let b = fetch(.subjectNotice)
+        async let c = fetch(.homeLetter)
+        async let d = fetch(.woojeong)
+        async let e = fetch(.studentBoard)
+        let lists = await [a, b, c, d, e]
+        guard lists.contains(where: { !$0.isEmpty }) else { return }
+        // 처음 받는 게시판의 기존 글이 모두 '새 글'로 세지지 않게 — 게시판 탭 배지와 같은 처리.
+        for (cat, list) in zip(BoardCategory.allCases, lists) { boardRead.seedIfNeeded(cat, list) }
+        let merged = BoardCategory.merge(lists)
+        homeBoardPosts = merged
+        // 합친 목록은 길어서 위쪽만 요약을 미리 — 나머지는 게시판 탭에서 그 게시판을 열 때 채웁니다.
+        Task { await summarizer.prefetch(Array(merged.prefix(15))) }
     }
 
     /// 게시판별 안 읽은 글 수 — [fetchAll] 이면 아직 안 받은 게시판 목록도 받아 옵니다(조회만).

@@ -347,4 +347,17 @@ final class LiveSegmentsTests: XCTestCase {
         XCTAssertEqual(weekend.first?.status, "점심시간")
         XCTAssertEqual(weekend.first?.end, saturday.at(minutes: 13 * 60 + 30))
     }
+
+    /// 2026-11-28(토) 신고 — 금요일 심야면학(23:50–01:00)의 자정 뒤 부분이 토요일 하루 맨 앞에 붙어 막대가 금요일 23:50 부터 시작했습니다.
+    /// 토요일 하루는 12시부터, 자정 뒤 심야는 금요일 하루의 끝으로.
+    func testMidnightCarryBelongsToYesterday() {
+        var ctx = Schedule.Context(week: week([1: Lesson(subject: "미적분Ⅱ", room: "B301")]))
+        ctx.midnight = [friday: [Schedule.MidnightBooking(session: 1, start: 23 * 60 + 50, end: 25 * 60, seat: "A1")]]
+        let saturday = friday.adding(days: 1)
+        let sat = LiveSegments.build(LiveSegments.trimMorning(Schedule.blocks(for: saturday, context: ctx)))
+        XCTAssertEqual(sat.filter { !$0.isBlank }.first?.start, saturday.at(minutes: 12 * 60), "토요일은 12시부터")
+        XCTAssertEqual(LiveSegments.segment(at: saturday.at(minutes: 30), in: sat)?.isBlank, true)
+        let fri = LiveSegments.trimMorning(Schedule.blocks(for: friday, context: ctx)).filter { !$0.isBlank }
+        XCTAssertEqual(fri.last?.end, saturday.at(minutes: 60), "자정 뒤 심야는 금요일 하루 끝")
+    }
 }

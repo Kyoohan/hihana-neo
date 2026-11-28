@@ -3,6 +3,7 @@ package com.skh.hihanaevo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 /** 실시간 일정의 하루 — 블록타임 묶기와 시간 비례 막대(iOS 와 같은 규칙). */
@@ -83,5 +84,28 @@ class LiveDayTest {
         val weekend = LiveDay.trimMorning(listOf(gap("주말 · 수업 없음", Accent.IDLE, t(6, 50), t(13, 30)))).filter { !it.isBlank }
         assertEquals(t(12, 0), weekend.single().start)
         assertEquals("점심시간", weekend.single().statusLabel)
+    }
+
+    @Test
+    fun midnightCarryBelongsToYesterday() {
+        // 2026-11-28(토) 신고 — 금요일 심야면학(23:50–01:00)의 자정 뒤 부분이 토요일 하루 맨 앞에 붙어, 토요일 막대가 금요일 23:50 부터
+        // 시작했고(iPad) 11:58 에 잘라 낸 빈 시간(6:50–12:00)이 제목 없는 알림으로 떴습니다(Now Bar).
+        val fri = LocalDate.of(2026, 11, 27)
+        val sat = fri.plusDays(1)
+        Timetable.installMidnight(mapOf(fri to listOf(Timetable.MidnightBooking(1, 23 * 60 + 50, 25 * 60, "A1"))))
+        try {
+            val satBlocks = LiveDay.trimMorning(Timetable.blocks(sat) { null })
+            val segs = LiveDay.segments(satBlocks)
+            // 토요일 하루는 12시(점심시간)부터 — 어젯밤 심야는 빠집니다.
+            assertEquals(sat.atTime(12, 0), satBlocks.filter { !it.isBlank }.minOf { it.start })
+            assertTrue(LiveDay.segmentAt(segs, sat.atTime(11, 58))!!.isBlank)
+            assertTrue(LiveDay.segmentAt(segs, sat.atTime(0, 30))!!.isBlank)
+            assertEquals("점심시간", LiveDay.segmentAt(segs, sat.atTime(12, 1))!!.statusLabel)
+            // 자정 뒤 심야는 금요일 하루의 끝으로 남아 있어, 그 시간엔 금요일 하루를 이어 보여 줍니다.
+            val friBlocks = LiveDay.trimMorning(Timetable.blocks(fri) { null })
+            assertEquals(sat.atTime(1, 0), friBlocks.filter { !it.isBlank }.maxOf { it.end })
+        } finally {
+            Timetable.installMidnight(emptyMap())
+        }
     }
 }

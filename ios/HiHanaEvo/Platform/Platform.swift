@@ -411,8 +411,11 @@ enum LiveActivityController {
         scheduleNext(model: model, now: now, all: all, pending: pending)
         // 자동 시작 시험 중([scheduleTestStart])에는 지금 현황을 띄우지 않아, 예약분이 저절로 뜨는 모습만 보이게 합니다.
         if UserDefaults.standard.double(forKey: testStartKey) > now.timeIntervalSince1970 { end(activities); return }
-        // 하루는 8시부터(아침시간 뺌) — LiveSegments.trimMorning.
-        let blocks = LiveSegments.trimMorning(model.blocks(for: model.today))
+        // 하루는 8시부터(아침시간 뺌) — LiveSegments.trimMorning. 어젯밤 심야면학이 자정을 넘겨 아직 이어지는 중이면 어제 하루를
+        // 그대로 이어 보여 줍니다(오늘 하루에서는 그 부분을 뺌 — LiveSegments.dropCarry).
+        let yesterday = LiveSegments.trimMorning(model.blocks(for: model.today.adding(days: -1)))
+        let blocks = yesterday.contains(where: { !$0.isBlank && now < $0.end })
+            ? yesterday : LiveSegments.trimMorning(model.blocks(for: model.today))
         // 블록타임(같은 과목 두 교시)은 한 구간으로 — LiveSegments.
         let segments = LiveSegments.build(blocks)
         let shown = segments.filter { !$0.isBlank }

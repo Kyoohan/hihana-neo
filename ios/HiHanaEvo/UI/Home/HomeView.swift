@@ -618,7 +618,7 @@ private struct ClassroomTile: View {
     }
 }
 
-/// 게시판 — 학생공지 최신 글 셋(안 읽은 글은 굵게). 글을 누르면 그 글, 칸의 나머지는 목록.
+/// 게시판 — 다섯 게시판을 합친 최신 글 셋(안 읽은 글은 굵게, 아래 줄에 어느 게시판인지). 글을 누르면 그 글, 칸의 나머지는 목록.
 private struct BoardTile: View {
     let posts: [HanaBoardPost]
     @SharedModel private var model
@@ -628,7 +628,7 @@ private struct BoardTile: View {
         let recent = Array(posts.prefix(3))
         let unread = model.boardRead.unreadCount(posts)
         BentoTile(label: "게시판", symbol: "newspaper.fill", accent: Color(argb: 0xFFF2B33D), trailing: recent.first.flatMap { boardTime($0.date) }, action: {
-            if model.boardCategory != .studentNotice { model.selectBoard(.studentNotice) }
+            // 합친 칸이라 한 게시판으로 고르지 않고, 게시판은 마지막으로 보던 게시판 그대로 엽니다.
             model.nav.open(.board)
         }) {
             if unread > 0 { BigValue(value: "\(unread)", unit: "새 글") }
@@ -638,7 +638,7 @@ private struct BoardTile: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(post.title.isEmpty ? "(제목 없음)" : post.title).font(.ui(.bodyMedium, model.boardRead.isRead(post) ? .regular : .bold))
                             .lineLimit(2).multilineTextAlignment(.leading)
-                        Text([BoardCategory.studentNotice.label, prettyPortalDate(post.date)].compactMap { $0 }.joined(separator: " · "))
+                        Text([BoardCategory.of(post)?.label, prettyPortalDate(post.date)].compactMap { $0 }.joined(separator: " · "))
                             .font(.ui(.labelSmall)).foregroundStyle(palette.onSurfaceVariant).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5).contentShape(Rectangle())

@@ -748,9 +748,10 @@ object Timetable {
             )
             result += studyBlock(Sessions.weekend3, PlanSlot.weekend3)
 
-            // 간식은 평일에만 나옵니다 — 주말·공휴일의 3·4타임 사이는 그냥 쉬는 시간.
+            // 주말·공휴일도 3·4타임 사이(21:00~21:30)는 간식 시간 — iOS(Schedule.swift)와 같게. 예전엔 평일에만 둬
+            // 주말 타임라인에 간식 칸이 없었습니다.
             result += gapBlock(
-                Gap("쉬는 시간", "쉬는 시간", "4타임까지", nextStudy(Sessions.weekend4, PlanSlot.weekend4), Accent.BREAK_TIME),
+                Gap("간식시간", "간식시간", "4타임까지", nextStudy(Sessions.weekend4, PlanSlot.weekend4), Accent.SNACK),
                 snack.first, snack.second,
             )
             result += studyBlock(Sessions.weekend4, PlanSlot.weekend4)

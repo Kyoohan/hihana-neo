@@ -301,7 +301,10 @@ object MorningBrief {
         val deadlines = input.items.count { it.deadline && !EXAM.containsMatchIn(it.title) }
         val todayCount = input.items.count { it.daysFrom(today) == 0L }
         val headline = top.firstOrNull()?.let { "${relativeDay(today, it.date)} ${it.title}" }
-            ?: if (input.classes.isEmpty()) "오늘은 수업이 없어요" else "오늘 수업 ${input.classes.size}개"
+            // 주말엔 수업이 없는 게 당연해 그 말 대신 — 챙길 일정이 없다는 것만.
+            ?: if (input.classes.isNotEmpty()) "오늘 수업 ${input.classes.size}개"
+            else if (today.dayOfWeek == DayOfWeek.SATURDAY || today.dayOfWeek == DayOfWeek.SUNDAY) "오늘 챙길 일정이 없어요"
+            else "오늘은 수업이 없어요"
         val body = buildList {
             if (todayCount > 0) add("오늘 일정 ${todayCount}개")
             if (exams > 0) add("7일 안에 시험·수행평가 ${exams}개")

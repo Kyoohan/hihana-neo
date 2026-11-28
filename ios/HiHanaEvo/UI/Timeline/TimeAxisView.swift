@@ -17,7 +17,15 @@ enum AxisScale: Int, CaseIterable { case hour, day, month
 private let hourHeight: CGFloat = 88
 private let dayStart: CGFloat = 6.5
 private let dayEnd: CGFloat = 24
+/// 심야면학이 자정을 넘겨 끝나면 축을 그 시각까지 늘리되, 새벽 6시는 넘기지 않습니다.
+private let dayEndMax: CGFloat = 30
 private let gutter: CGFloat = 44
+
+/// [date] 0시부터 [t] 까지 몇 시간 — 다음 날 01:00 은 25. 자정을 넘는 심야면학을 그날 축 아래쪽에 이어 그리려고.
+private func hoursFrom(_ date: LocalDate, _ t: Date) -> CGFloat { CGFloat(t.timeIntervalSince(date.startOfDay) / 3600) }
+
+/// 축 눈금 시각 — 24 이상은 다음 날 새벽이라 0:00, 1:00 으로.
+private func hourLabel(_ h: Int) -> String { "\(h % 24):00" }
 private let itemRadius: CGFloat = 12
 /// 여러 날 보기에서 날짜 머리(날짜 + 하루 종일 일정 한두 줄)의 고정 높이 — 칸끼리 시각 줄이 맞게.
 private let dayHeaderHeight: CGFloat = 76
@@ -53,9 +61,10 @@ private struct DayColumnHeader: View {
     }
 }
 
-/// 여러 날 보기의 왼쪽 시각 눈금 — 날짜 머리 높이만큼 비우고 7:00~23:00, 지금 시각 알약.
+/// 여러 날 보기의 왼쪽 시각 눈금 — 날짜 머리 높이만큼 비우고 7:00~축 끝(심야면학이 있으면 0:00·1:00 까지), 지금 시각 알약.
 private struct TimeGutter: View {
     let focusHour: CGFloat
+    let axisEnd: CGFloat
     @SharedModel private var model
     @Environment(\.palette) private var palette
     @Environment(\.onPage) private var onPage
@@ -65,8 +74,8 @@ private struct TimeGutter: View {
             ZStack(alignment: .topLeading) {
                 Color.clear.frame(width: 1, height: 1).id("axis-focus")
                     .padding(.top, max(0, hourHeight * max(0, focusHour - dayStart) - 140))
-                ForEach(7..<24, id: \.self) { h in
-                    Text("\(h):00").font(.ui(.labelSmall)).foregroundStyle(onPage?.opacity(0.9) ?? palette.onSurfaceVariant)
+                ForEach(7..<Int(axisEnd), id: \.self) { h in
+                    Text(hourLabel(h)).font(.ui(.labelSmall)).foregroundStyle(onPage?.opacity(0.9) ?? palette.onSurfaceVariant)
                         .frame(width: gutter - 6, alignment: .leading).offset(x: 4, y: hourHeight * (CGFloat(h) - dayStart) - 8)
                 }
                 let m = CGFloat(model.now.minutesOfDay) / 60
@@ -78,7 +87,7 @@ private struct TimeGutter: View {
                         .offset(x: 2, y: hourHeight * (m - dayStart) - 9)
                 }
             }
-            .frame(width: gutter, height: hourHeight * (dayEnd - dayStart), alignment: .topLeading)
+            .frame(width: gutter, height: hourHeight * (axisEnd - dayStart), alignment: .topLeading)
         }
     }
 }
@@ -117,15 +126,34 @@ struct TimeAxisView: View {
     private var ink: Color { onPage ?? palette.onSurface }
     private var accent: Color { onPage ?? palette.primary }
 
+    /// 축 끝(시) — 보이는 날 중 가장 늦게 끝나는 일과(자정 넘는 심야면학이면 25 처럼)까지, 칸마다 같은 높이로.
+    /// 날마다 높이가 다르면 여러 날 보기에서 시각 줄이 어긋나므로 한 값으로 맞춥니다.
+    private func axisEnd(_ today: LocalDate) -> CGFloat {
+        let latest = (-1...13).compactMap { i -> CGFloat? in
+            let d = today.adding(days: i)
+            return model.blocks(for: d).filter { !$0.isBlank && $0.start >= d.startOfDay }.map { hoursFrom(d, $0.end) }.max()
+        }.max() ?? dayEnd
+        return min(dayEndMax, max(dayEnd, ceil(latest)))
+    }
+
+    /// 처음 보일 자리(시) — 자정을 넘긴 새벽(축 시작 6:30 전)이고 어제 칸이 그 시각까지 이어지면(심야면학 중) 어제 칸 아래쪽.
+    private func focusHour(_ date: LocalDate, today: LocalDate, end: CGFloat) -> CGFloat? {
+        let h = CGFloat(model.now.minutesOfDay) / 60
+        if focusDay == today && h < dayStart && 24 + h <= end { return date == today.adding(days: -1) ? 24 + h : nil }
+        guard date == focusDay else { return nil }
+        return focusDay == model.today ? h : 8
+    }
+
     var body: some View {
         let today = model.today
         let agenda = Agenda.merge(model.schedule, grade: Prefs.shared.studentGrade, extras: model.agendaExtras, today: today.adding(days: -1))
+        let end = axisEnd(today)
         VStack(spacing: 0) {
             Group {
                 switch scale {
                 case .hour:
                     if width >= 900 {
-                        multiDay(today: today, agenda: agenda)
+                        multiDay(today: today, agenda: agenda, end: end)
                     } else {
                         ScrollViewReader { proxy in
                             ScrollView {
@@ -133,7 +161,7 @@ struct TimeAxisView: View {
                                     ForEach((-1...6).map { today.adding(days: $0) }, id: \.self) { date in
                                         let (left, right) = entries(date, agenda: agenda)
                                         HourDay(date: date, today: today, now: model.now, left: left, right: right, allDay: allDay(date, agenda, today),
-                                                focusHour: date == focusDay ? (focusDay == model.today ? CGFloat(model.now.minutesOfDay) / 60 : 8) : nil)
+                                                focusHour: focusHour(date, today: today, end: end), axisEnd: end)
                                     }
                                     Color.clear.frame(height: 24)
                                 }
@@ -239,7 +267,7 @@ struct TimeAxisView: View {
     }
 
     /// 넓은 화면의 시간 배율 — 왼쪽에 시각 눈금 한 줄, 오른쪽에 날을 여러 칸 나란히(옆으로 밀어 다른 날). 위아래는 함께 스크롤.
-    @ViewBuilder private func multiDay(today: LocalDate, agenda: [AgendaItem]) -> some View {
+    @ViewBuilder private func multiDay(today: LocalDate, agenda: [AgendaItem], end: CGFloat) -> some View {
         let columns = min(5, max(2, Int((width - gutter) / 300)))
         let colW = (width - gutter) / CGFloat(columns)
         let first = firstColumn ?? today
@@ -257,12 +285,12 @@ struct TimeAxisView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     HStack(alignment: .top, spacing: 0) {
-                        TimeGutter(focusHour: focusDay == model.today ? CGFloat(model.now.minutesOfDay) / 60 : 8)
+                        TimeGutter(focusHour: focusDay == model.today ? CGFloat(model.now.minutesOfDay) / 60 : 8, axisEnd: end)
                         ScrollView(.horizontal) {
                             LazyHStack(alignment: .top, spacing: 0) {
                                 ForEach((-1...13).map { today.adding(days: $0) }, id: \.self) { date in
                                     let (left, right) = entries(date, agenda: agenda)
-                                    HourDay(date: date, today: today, now: model.now, left: left, right: right, allDay: [], columnMode: true)
+                                    HourDay(date: date, today: today, now: model.now, left: left, right: right, allDay: [], columnMode: true, axisEnd: end)
                                         .frame(width: colW)
                                         .id(date)
                                 }
@@ -303,12 +331,15 @@ struct TimeAxisView: View {
         let blocks = model.blocks(for: date)
         var left: [AxisEntry] = []
         for b in blocks where !b.isBlank {
-            let meal: Meal? = switch b.accent { case .breakfast: .breakfast; case .lunch: .lunch; case .dinner: .dinner; default: nil }
+            // 어젯밤 심야면학의 자정 뒤 부분 — 어제 칸 아래쪽에 통째로 그리므로 오늘 칸에는 다시 놓지 않습니다.
+            if b.start < date.startOfDay { continue }
+            // 1·2타임(주말 3·4타임) 사이 간식도 — 예전엔 끼니 셋만 골라 축에서 간식 칸이 빠졌습니다(안드로이드 TimeAxis.kt 와 같게).
+            let meal: Meal? = switch b.accent { case .breakfast: .breakfast; case .lunch: .lunch; case .dinner: .dinner; case .snack: .snack; default: nil }
             if b.isGap && meal == nil { continue }
             if let meal {
                 let menu = model.mealDays[date.iso]?.items[meal] ?? MealCache.load(date)?.items[meal] ?? []
                 let names = menu.prefix(3).map(\.name).joined(separator: " · ")
-                left.append(AxisEntry(start: b.start, end: b.end, title: "\(meal.label) 급식", meta: names.isEmpty ? nil : names, source: "급식", color: b.accent.color) {
+                left.append(AxisEntry(start: b.start, end: b.end, title: meal == .snack ? "간식" : "\(meal.label) 급식", meta: names.isEmpty ? nil : names, source: "급식", color: b.accent.color) {
                     model.nav.open(.meal(date))
                 })
             } else {
@@ -399,6 +430,8 @@ private struct HourDay: View {
     var focusHour: CGFloat? = nil
     /// 여러 날 나란히 보기의 한 칸 — 시각 눈금은 왼쪽 TimeGutter 가 맡고, 날짜 머리는 같은 높이로(칸끼리 시각이 맞게).
     var columnMode = false
+    /// 축 끝(시) — 24 넘으면 다음 날 새벽까지. 자정 넘는 심야면학이 잘리지 않게.
+    var axisEnd: CGFloat = dayEnd
     @SharedModel private var model
     @Environment(\.palette) private var palette
     @Environment(\.onPage) private var onPage
@@ -438,10 +471,10 @@ private struct HourDay: View {
                             .padding(.top, max(0, hourHeight * max(0, focusHour - dayStart) - 140))
                     }
                     // 시각 눈금 — 사진 위에 바로 놓이니 사진 밝기 색으로.
-                    ForEach(7..<24, id: \.self) { h in
+                    ForEach(7..<Int(axisEnd), id: \.self) { h in
                         let yy = hourHeight * (CGFloat(h) - dayStart)
                         if !columnMode {
-                            Text("\(h):00").font(.ui(.labelSmall)).foregroundStyle(onPage?.opacity(0.9) ?? palette.onSurfaceVariant)
+                            Text(hourLabel(h)).font(.ui(.labelSmall)).foregroundStyle(onPage?.opacity(0.9) ?? palette.onSurfaceVariant)
                                 .frame(width: gutter - 6, alignment: .leading).offset(x: 4, y: yy - 8)
                         }
                         Rectangle().fill(ink.opacity(0.08)).frame(width: g.size.width - gutter - 4, height: 1).offset(x: gutter, y: yy)
@@ -489,7 +522,8 @@ private struct HourDay: View {
                         .opacity(e.start < now ? 0.7 : 1)
                         .offset(x: bubbleX, y: tops[i].top)
                     }
-                    if date == now.localDate {
+                    // 지금 선 — 이 칸의 축 안에 지금이 있을 때(자정 넘어 새벽이면 어제 칸 아래쪽).
+                    if (dayStart...axisEnd).contains(hoursFrom(date, now)) {
                         let yy = y(now)
                         Rectangle().fill(palette.primary).frame(width: g.size.width - gutter - 4, height: 2).offset(x: gutter - 4, y: yy - 1)
                         Circle().fill(palette.primary).frame(width: 10, height: 10).offset(x: gutter - 4, y: yy - 5)
@@ -502,13 +536,13 @@ private struct HourDay: View {
                     }
                 }
             }
-            .frame(height: hourHeight * (dayEnd - dayStart))
+            .frame(height: hourHeight * (axisEnd - dayStart))
         }
     }
 
     private func y(_ t: Date) -> CGFloat {
         let minutes = CGFloat(Seoul.calendar.dateComponents([.minute], from: date.startOfDay, to: t).minute ?? 0)
-        return hourHeight * (minutes / 60 - dayStart).clamped(0, dayEnd - dayStart)
+        return hourHeight * (minutes / 60 - dayStart).clamped(0, axisEnd - dayStart)
     }
 
     /// 말풍선 자리 — 겹치면 아래로 밀어 4 띄워 쌓습니다. 높이는 제목 줄 수로 어림합니다.

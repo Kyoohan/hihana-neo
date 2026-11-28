@@ -101,9 +101,20 @@ enum LiveSegments {
     static let restDayStartMinutes = 12 * 60
     static let restDayFirstSessionMinutes = 13 * 60 + 30
 
+    /// 전날 심야면학이 자정을 넘겨 오늘 맨 앞에 붙은 부분(그 뒤 새벽 빈 시간까지)은 오늘 하루에서 빼고 빈 시간으로 둡니다 — 어제
+    /// 하루의 끝입니다. 넣어 두면 오늘 막대가 어젯밤 23:50 부터 시작해 하루 전체가 눌려 보였습니다(2026-11-28, iPad). 자정 뒤 그
+    /// 시간에는 LiveActivityController 가 어제 하루를 이어서 보여 줍니다. 맨 앞이 빈 시간이 아니고 첫 빈 시간이 8시 전에 시작할
+    /// 때만(= 자정을 넘긴 일정) 손댑니다. 안드로이드 LiveDay.dropCarry 와 같은 규칙.
+    static func dropCarry(_ blocks: [Block]) -> [Block] {
+        guard let i = blocks.firstIndex(where: \.isBlank), i > 0 else { return blocks }
+        let blank = blocks[i]
+        guard blank.start < blank.start.localDate.at(minutes: dayStartMinutes) else { return blocks }
+        return [Block(kind: .blank, start: blocks[0].start, end: blank.end)] + blocks[(i + 1)...]
+    }
+
     static func trimMorning(_ blocks: [Block]) -> [Block] {
         var out: [Block] = []
-        for b in blocks {
+        for b in dropCarry(blocks) {
             guard case .gap(let g) = b.kind else { out.append(b); continue }
             let eight = b.start.localDate.at(minutes: dayStartMinutes)
             if g.accent == .breakfast {

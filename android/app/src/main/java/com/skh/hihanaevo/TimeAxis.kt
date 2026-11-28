@@ -138,7 +138,16 @@ enum class AxisScale(val label: String) { HOUR("시간"), DAY("하루"), MONTH("
 private val HOUR_DP = 88.dp
 private const val DAY_START = 6.5f
 private const val DAY_END = 24f
+/** 심야면학이 자정을 넘겨 끝나면 축을 그 시각까지 늘리되, 새벽 6시를 넘기지는 않습니다. */
+private const val DAY_END_MAX = 30f
 private val GUTTER = 44.dp
+
+/** [date] 0시부터 [t] 까지 몇 시간 — 다음 날 01:00 은 25. 자정을 넘는 심야면학을 그날 축 아래쪽에 이어 그리려고. */
+private fun hoursFrom(date: LocalDate, t: LocalDateTime): Float =
+    Duration.between(date.atStartOfDay(), t).toMinutes() / 60f
+
+/** 축 눈금 시각 — 24 이상은 다음 날 새벽이라 0:00, 1:00 으로. */
+private fun hourLabel(h: Int): String = "${h % 24}:00"
 /** 축 위 모든 항목(수업·면학 블록, 게시판·클래스룸·일정 말풍선, 종일 칩)의 모서리 — 하나로 맞춥니다. */
 private val ItemShape = RoundedCornerShape(12.dp)
 private val hm = DateTimeFormatter.ofPattern("HH:mm")
@@ -225,6 +234,9 @@ internal fun TimeAxisScreen(
         val left = mutableListOf<AxisEntry>()
         blocks.forEach { b ->
             if (b.isBlank) return@forEach
+            // 어젯밤 심야면학의 자정 뒤 부분 — 어제 칸 아래쪽에 통째로 그리므로 오늘 칸에는 다시 놓지 않습니다
+            // (예전엔 오늘 칸 23:50 자리에 짧게 한 번 더 그려졌습니다).
+            if (b.start.isBefore(date.atStartOfDay())) return@forEach
             val meal = when (b.accent) {
                 Accent.BREAKFAST -> Meal.BREAKFAST
                 Accent.LUNCH -> Meal.LUNCH
@@ -286,6 +298,17 @@ internal fun TimeAxisScreen(
         it.time == null && (it.date == date || (date == today && it.date.isBefore(today) && !(it.endDate ?: it.date).isBefore(today)))
     }
 
+    // 축 끝 — 보이는 날 중 가장 늦게 끝나는 일과(자정 넘는 심야면학이면 25:00 처럼)까지, 칸마다 같은 높이로.
+    // 날마다 높이가 다르면 여러 날 보기에서 시각 줄이 어긋나므로 한 값으로 맞춥니다.
+    val dayEnd = remember(today, places) {
+        (-1..13).maxOf { i ->
+            val d = today.plusDays(i.toLong())
+            Timetable.blocks(d) { places[d]?.get(it) }
+                .filter { !it.isBlank && !it.start.isBefore(d.atStartOfDay()) }
+                .maxOfOrNull { hoursFrom(d, it.end) } ?: DAY_END
+        }.let { kotlin.math.ceil(it) }.coerceIn(DAY_END, DAY_END_MAX)
+    }
+
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -295,15 +318,20 @@ internal fun TimeAxisScreen(
         val y = with(density) { (HOUR_DP * (hour - DAY_START).coerceAtLeast(0f) + 56.dp - 140.dp).roundToPx() }
         listState.scrollToItem(index, y.coerceAtLeast(0))
     }
+    // 지금 시각으로 — 자정을 넘긴 새벽(축이 시작하는 6:30 전)이고 어제 칸이 그 시각까지 이어지면(심야면학 중) 어제 칸 아래쪽으로.
+    suspend fun jumpToNow() {
+        val h = now.hour + now.minute / 60f
+        if (h < DAY_START && 24f + h <= dayEnd) jumpTo(today.minusDays(1), 24f + h) else jumpTo(today, h)
+    }
     LaunchedEffect(resetTick) {
         if (resetTick == 0) return@LaunchedEffect
         scale = AxisScale.HOUR
         focusDay = today
-        jumpTo(today, now.hour + now.minute / 60f)
+        jumpToNow()
     }
     LaunchedEffect(scale, focusDay) {
         if (scale == AxisScale.HOUR) {
-            if (focusDay == today) jumpTo(today, now.hour + now.minute / 60f) else jumpTo(focusDay, 8f)
+            if (focusDay == today) jumpToNow() else jumpTo(focusDay, 8f)
         }
     }
 
@@ -402,12 +430,13 @@ internal fun TimeAxisScreen(
                             MultiDayHours(
                                 width = maxWidth, today = today, now = now, focusDay = focusDay, resetTick = resetTick, bottom = bottom,
                                 entries = { dayEntries(it) }, allDay = { allDay(it) }, onOpenAgenda = onOpenAgenda, onOpenSchedule = onOpenSchedule,
+                                dayEnd = dayEnd,
                             )
                         } else {
                             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                                 items(days, key = { it.toString() }) { date ->
                                     val (left, right) = dayEntries(date)
-                                    HourDay(date, today, now, left, right, allDay(date), onOpenAgenda, onOpenSchedule)
+                                    HourDay(date, today, now, left, right, allDay(date), onOpenAgenda, onOpenSchedule, dayEnd = dayEnd)
                                 }
                                 item { Spacer(Modifier.height(120.dp + bottom)) }
                             }
@@ -453,6 +482,7 @@ private fun MultiDayHours(
     allDay: (LocalDate) -> List<AgendaItem>,
     onOpenAgenda: (AgendaItem) -> Unit,
     onOpenSchedule: () -> Unit,
+    dayEnd: Float,
 ) {
     val columns = ((width - GUTTER) / 300.dp).toInt().coerceIn(2, 5)
     val colW = (width - GUTTER) / columns
@@ -504,7 +534,7 @@ private fun MultiDayHours(
             }
         }
         Row(Modifier.fillMaxWidth().weight(1f).verticalScroll(vScroll)) {
-            MultiDayGutter(now)
+            MultiDayGutter(now, dayEnd)
             androidx.compose.foundation.lazy.LazyRow(
                 state = rowState,
                 flingBehavior = oneDayFling,
@@ -513,7 +543,7 @@ private fun MultiDayHours(
                 items(days, key = { it.toString() }) { date ->
                     val (left, right) = entries(date)
                     Box(Modifier.width(colW)) {
-                        HourDay(date, today, now, left, right, emptyList(), onOpenAgenda, onOpenSchedule, columnMode = true)
+                        HourDay(date, today, now, left, right, emptyList(), onOpenAgenda, onOpenSchedule, columnMode = true, dayEnd = dayEnd)
                     }
                 }
             }
@@ -547,14 +577,14 @@ private fun DayColumnHeader(
     }
 }
 
-/** 여러 날 보기의 왼쪽 시각 눈금 — 7:00~23:00 과 지금 시각 알약. */
+/** 여러 날 보기의 왼쪽 시각 눈금 — 7:00~축 끝(심야면학이 있으면 0:00·1:00 까지)과 지금 시각 알약. */
 @Composable
-private fun MultiDayGutter(now: LocalDateTime) {
+private fun MultiDayGutter(now: LocalDateTime, dayEnd: Float) {
     val scheme = MaterialTheme.colorScheme
     val hourInk = com.skh.hihanaevo.ui.onPageVariantColor()
-    Box(Modifier.width(GUTTER).height(HOUR_DP * (DAY_END - DAY_START))) {
-        for (h in 7..23) {
-            Text("$h:00", style = MaterialTheme.typography.labelSmall, color = hourInk,
+    Box(Modifier.width(GUTTER).height(HOUR_DP * (dayEnd - DAY_START))) {
+        for (h in 7 until dayEnd.toInt()) {
+            Text(hourLabel(h), style = MaterialTheme.typography.labelSmall, color = hourInk,
                 modifier = Modifier.offset(x = 4.dp, y = HOUR_DP * (h - DAY_START) - 8.dp).width(GUTTER - 6.dp))
         }
         val m = now.hour + now.minute / 60f
@@ -579,6 +609,8 @@ private fun HourDay(
     onOpenAgenda: (AgendaItem) -> Unit,
     onOpenSchedule: () -> Unit,
     columnMode: Boolean = false,
+    /** 축 끝(시) — 24 넘으면 다음 날 새벽까지. 자정 넘는 심야면학이 잘리지 않게. */
+    dayEnd: Float = DAY_END,
 ) {
     val GUTTER = if (columnMode) 0.dp else GUTTER
     val scheme = MaterialTheme.colorScheme
@@ -607,7 +639,7 @@ private fun HourDay(
                 }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().height(HOUR_DP * (DAY_END - DAY_START))) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(HOUR_DP * (dayEnd - DAY_START))) {
             // 일과 블록은 옆에 소식 말풍선이 없으면 전체 폭, 있을 때만 6:4 로 나눕니다 — 늘 반반이던 땐 하루 대부분 오른쪽이
             // 비어 있는데도 과목·장소가 잘렸습니다.
             // 블록·말풍선 사이와 가장자리는 4~6dp 로 바짝 — 넓게 두면 1타임 블록과 게시판 말풍선이 따로 노는 것처럼 보였습니다.
@@ -615,13 +647,14 @@ private fun HourDay(
             val narrowW = fullW * 0.58f
             val bubbleX = GUTTER + 6.dp + narrowW + 4.dp
             val bubbleW = fullW - narrowW - 4.dp
-            fun y(t: LocalDateTime): Dp = HOUR_DP * ((t.hour + t.minute / 60f) - DAY_START).coerceIn(0f, DAY_END - DAY_START)
+            // 이 칸 날짜의 0시 기준 — 다음 날 01:00 에 끝나는 심야면학은 25시 자리까지 이어 그립니다(예전엔 24시에서 잘렸습니다).
+            fun y(t: LocalDateTime): Dp = HOUR_DP * (hoursFrom(date, t) - DAY_START).coerceIn(0f, dayEnd - DAY_START)
             // 시각 눈금 — 사진 위에 바로 놓이니 사진 밝기 색으로.
             val hourInk = com.skh.hihanaevo.ui.onPageVariantColor()
             val lineInk = pageInk()
-            for (h in 7..23) {
+            for (h in 7 until dayEnd.toInt()) {
                 val yy = HOUR_DP * (h - DAY_START)
-                if (!columnMode) Text("$h:00", style = MaterialTheme.typography.labelSmall, color = hourInk, modifier = Modifier.offset(x = 4.dp, y = yy - 8.dp).width(GUTTER - 6.dp))
+                if (!columnMode) Text(hourLabel(h), style = MaterialTheme.typography.labelSmall, color = hourInk, modifier = Modifier.offset(x = 4.dp, y = yy - 8.dp).width(GUTTER - 6.dp))
                 Box(Modifier.offset(x = GUTTER, y = yy).width(maxWidth - GUTTER - 4.dp).height(1.dp).background(lineInk.copy(alpha = 0.08f)))
             }
             Box(Modifier.offset(x = GUTTER).width(2.dp).fillMaxSize().background(lineInk.copy(alpha = 0.14f)))
@@ -699,8 +732,8 @@ private fun HourDay(
                     }
                 }
             }
-            // 지금 선
-            if (date == now.toLocalDate()) {
+            // 지금 선 — 이 칸의 축 안에 지금이 있을 때(자정 넘어 새벽이면 어제 칸 아래쪽).
+            if (hoursFrom(date, now) in DAY_START..dayEnd) {
                 val yy = y(now)
                 Box(Modifier.offset(x = GUTTER - 4.dp, y = yy - 1.dp).width(maxWidth - GUTTER - 4.dp).height(2.dp).background(scheme.primary))
                 Box(Modifier.offset(x = GUTTER - 4.dp, y = yy - 5.dp).size(10.dp).clip(CircleShape).background(scheme.primary))

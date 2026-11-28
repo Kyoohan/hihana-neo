@@ -18,6 +18,15 @@
       "category": "education",
       "versions": [
         {
+          "version": "15.4",
+          "buildVersion": "557",
+          "date": "2026-11-28",
+          "localizedDescription": "• 홈: 게시판 칸에 학생공지뿐 아니라 다섯 게시판의 새 글을 최신순으로 — 글마다 어느 게시판인지 함께\n• 타임라인: 자정을 넘는 심야면학이 24시에서 잘리던 문제\n• 타임라인: 간식 시간이 보이지 않던 문제\n• 실시간 현황: 주말에 어젯밤 심야면학부터 시작하는 엉뚱한 막대(23:50 – 23:10)가 뜨던 문제\n• 아침 브리핑: 주말엔 '오늘은 수업이 없어요'를 넣지 않음\n• AI 요약: 링크 주소는 요약에 넣지 않음",
+          "downloadURL": "https://github.com/Kyoohan/hihana-neo/releases/download/v15.4/hihana-neo-15.4-ios.ipa",
+          "size": 5257533,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "15.3",
           "buildVersion": "551",
           "date": "2026-11-27",

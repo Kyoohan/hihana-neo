@@ -177,11 +177,14 @@ object LiveActivity {
             return
         }
         runCatching { HanaTimetableSync.ensureInstalled(app) }
-        val today = PlanStore.today()
-        val places = runCatching { PlanStore.placesForToday(app, today) }.getOrDefault(emptyMap())
-        // 하루는 8시부터(아침시간 뺌) — [LiveDay.trimMorning]. 8시 전에는 알림을 내리고 8시에 깨어 띄웁니다.
-        val blocks = LiveDay.trimMorning(Timetable.blocks(today) { places[it] })
         val now = LocalDateTime.now(PlanStore.seoulZone)
+        // 하루는 8시부터(아침시간 뺌) — [LiveDay.trimMorning]. 8시 전에는 알림을 내리고 8시에 깨어 띄웁니다.
+        // 어젯밤 심야면학이 자정을 넘겨 아직 이어지는 중이면 어제 하루를 그대로 이어 보여 줍니다(오늘 하루에서는 그 부분을 뺌).
+        val yesterday = PlanStore.today().minusDays(1)
+        val yesterdayBlocks = dayBlocks(app, yesterday)
+        val today = if (yesterdayBlocks.any { !it.isBlank && now.isBefore(it.end) }) yesterday else PlanStore.today()
+        val places = runCatching { PlanStore.placesForToday(app, today) }.getOrDefault(emptyMap())
+        val blocks = if (today == yesterday) yesterdayBlocks else LiveDay.trimMorning(Timetable.blocks(today) { places[it] })
         val shown = blocks.filter { !it.isBlank }
         val windowStart = shown.minOfOrNull { it.start }
         val windowEnd = shown.maxOfOrNull { it.end }
@@ -195,12 +198,14 @@ object LiveActivity {
             return
         }
 
-        val block = Timetable.blockAt(today, now) { places[it] }
         val segs = LiveDay.segments(blocks)
-        val seg = segs.firstOrNull { !it.start.isAfter(now) && now.isBefore(it.end) } ?: LiveSeg(block, block)
-        // 전날 심야면학이 자정을 넘겨 이어지면 표시 창이 전날 밤부터 시작해, 그게 끝난 뒤의 새벽 빈 시간도 창 안에
-        // 들어옵니다 — 빈 구간이면 알림을 내리고 다음 일정 시작에 다시 깨웁니다.
-        if (block.isBlank) {
+        // 지금 구간은 8시·12시로 잘라 낸 하루([blocks])에서 찾습니다. 예전엔 빈 구간 검사만 자르기 전 블록(blockAt)으로 해서,
+        // 주말 아침의 '수업 없음'(잘라 낸 뒤엔 빈 구간)이 빈 구간으로 안 걸리고 제목 없는 "6:50 – 12:00" 알림으로 떴습니다.
+        val seg = LiveDay.segmentAt(segs, now)
+            ?: Timetable.blockAt(today, now) { places[it] }.let { LiveSeg(it, it) }
+        val block = seg.first
+        // 창 안의 빈 구간(외출 사이 등)이면 알림을 내리고 다음 일정 시작에 다시 깨웁니다.
+        if (seg.isBlank) {
             cancelNotification(manager)
             val nextStart = shown.firstOrNull { it.start.isAfter(now) }?.start
             scheduleAt(app, nextStart?.let { toMillis(it) } ?: (System.currentTimeMillis() + 6 * 3_600_000L), exact = false)
@@ -220,10 +225,13 @@ object LiveActivity {
         scheduleAt(app, minOf(boundary, tickAt), exact = true)
     }
 
-    private suspend fun nextWindowStart(context: Context, date: LocalDate): LocalDateTime? {
+    private suspend fun dayBlocks(context: Context, date: LocalDate): List<Block> {
         val places = runCatching { PlanStore.placesForToday(context, date) }.getOrDefault(emptyMap())
-        return LiveDay.trimMorning(Timetable.blocks(date) { places[it] }).filter { !it.isBlank }.minOfOrNull { it.start }
+        return LiveDay.trimMorning(Timetable.blocks(date) { places[it] })
     }
+
+    private suspend fun nextWindowStart(context: Context, date: LocalDate): LocalDateTime? =
+        dayBlocks(context, date).filter { !it.isBlank }.minOfOrNull { it.start }
 
     private fun build(context: Context, seg: LiveSeg, segs: List<LiveSeg>, next: Block?, now: LocalDateTime, kindColors: Map<Accent, Int>): Notification {
         // 블록타임이면 첫 교시 블록을 묶인 끝까지 늘려 씁니다(남은 시간·시간 범위가 묶인 구간 기준).

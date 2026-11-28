@@ -271,6 +271,8 @@ import com.skh.hihanaevo.ui.rememberOneUiHeaderState
 import com.skh.hihanaevo.widget.HiHanaEvoWidget
 import com.skh.hihanaevo.widget.WidgetKindColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -802,7 +804,10 @@ private fun HiHanaEvoAppContent(
         try {
             val category = BoardCategory.entries[boardCategoryIndex]
             boardPosts = HanaAcademicRepository.board(context, category, force)
-            if (category == BoardCategory.STUDENT_NOTICE) homeBoardPosts = boardPosts
+            // 홈 칸은 다섯 게시판을 합친 것 — 방금 받은 게시판을 받아 둔 나머지와 다시 합칩니다(네트워크 없이).
+            homeBoardPosts = withContext(Dispatchers.IO) {
+                BoardCategory.merge(BoardCategory.entries.map { c -> if (c == category) boardPosts else HanaAcademicRepository.cachedBoard(context, c).orEmpty() })
+            }
             // 앱에서 목록을 본 것과 새 글 알림은 별개입니다 — 여기서 "본 글"로 기록하지 않아, 앱을 먼저 열었더라도
             // 백그라운드 확인 때 알림이 옵니다.
         } catch (e: HanaPortalException.MissingCredentials) {
@@ -819,11 +824,30 @@ private fun HiHanaEvoAppContent(
         }
     }
 
-    /** 홈 카드용 학생공지 — 게시판 탭과 같은 캐시를 쓰므로 대부분 네트워크를 타지 않습니다. 실패는 조용히 넘깁니다. */
+    /**
+     * 홈 칸·타임라인용 — 다섯 게시판(학생공지·교과공지·가정통신문·우정학사공지·학생게시판)을 한꺼번에 받아 최신순으로 합칩니다.
+     * 게시판 탭과 같은 캐시를 쓰므로 대부분 네트워크를 타지 않습니다. 한 게시판이 실패하면 그 게시판은 받아 둔 목록으로, 실패는 조용히 넘깁니다.
+     */
     suspend fun loadHomeBoard(force: Boolean) {
         homeBoardLoading = true
         try {
-            homeBoardPosts = HanaAcademicRepository.board(context, BoardCategory.STUDENT_NOTICE, force)
+            val lists = kotlinx.coroutines.coroutineScope {
+                BoardCategory.entries.map { c ->
+                    async(Dispatchers.IO) {
+                        val list = try {
+                            HanaAcademicRepository.board(context, c, force)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            HanaAcademicRepository.cachedBoard(context, c).orEmpty()
+                        }
+                        // 처음 받는 게시판의 기존 글이 모두 '새 글'로 세지지 않게 — 게시판 탭 배지와 같은 처리.
+                        BoardReadStore.seedIfNeeded(context, c, list)
+                        list
+                    }
+                }.awaitAll()
+            }
+            if (lists.any { it.isNotEmpty() }) homeBoardPosts = BoardCategory.merge(lists)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -851,7 +875,8 @@ private fun HiHanaEvoAppContent(
         if (boardPosts.isNotEmpty()) PostSummarizer.prefetch(context, boardPosts)
     }
     LaunchedEffect(homeBoardPosts) {
-        if (homeBoardPosts.isNotEmpty()) PostSummarizer.prefetch(context, homeBoardPosts)
+        // 합친 목록은 다섯 게시판 치라 길어서 위쪽만 — 나머지는 게시판 탭에서 그 게시판을 열 때 채웁니다.
+        if (homeBoardPosts.isNotEmpty()) PostSummarizer.prefetch(context, homeBoardPosts.take(15))
     }
     // 게시글 일정 보관함을 새 형식(대상 학년)으로 바꾼 뒤 한 번 — 받아 둔 게시판마다 위쪽 글의 요약을 새로 받아 일정을 다시
     // 채웁니다(안 그러면 홈에 보인 몇 글만 채워져, 업데이트 직후 오늘 일정이 갑자기 줄었습니다).
@@ -2213,12 +2238,8 @@ private fun HiHanaEvoAppContent(
                     onOpenAlim = { openAlim(it) },
                     onOpenAlimList = { openAlimScreen() },
                     onOpenPost = { openBoardPost(it) },
-                    // 홈 카드는 학생공지라, 목록도 학생공지로 엽니다.
+                    // 홈 칸은 다섯 게시판을 합친 것이라 한 게시판으로 고르지 않고, 게시판 탭은 마지막으로 보던 게시판 그대로 엽니다.
                     onOpenBoardList = {
-                        if (boardCategoryIndex != BoardCategory.STUDENT_NOTICE.ordinal) {
-                            boardCategoryIndex = BoardCategory.STUDENT_NOTICE.ordinal
-                            boardPosts = homeBoardPosts
-                        }
                         tab = TabIndex.BOARD
                     },
                     onOpenSchedule = {
@@ -2454,8 +2475,9 @@ private fun HiHanaEvoAppContent(
             onSelect = { i ->
                 when (i) {
                     0 -> { axisTimeline = false; axisPanelOpen = false }
-                    // 타임라인을 보던 중에 다시 누르면 오늘 지금 시각으로(처음 모습) — 홈에서 돌아올 때와 같은 되돌리기.
-                    1 -> { if (axisTimeline && !axisPanelOpen) timelineReset++ else axisTimeline = true; axisPanelOpen = false }
+                    // 바에서 타임라인을 누르면 언제나 오늘 지금 시각으로(iOS 와 같게) — 예전엔 홈에서 넘어올 때 홈으로 떠날 때의
+                    // 자리(그때의 '지금')에 머물러, 한참 뒤에 열면 지난 시각이 보였습니다.
+                    1 -> { timelineReset++; axisTimeline = true; axisPanelOpen = false }
                     else -> axisPanelOpen = true
                 }
             },
