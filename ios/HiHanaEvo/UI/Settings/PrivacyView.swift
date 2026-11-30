@@ -19,9 +19,9 @@ private let pvViolet = Color.purple
 
 /// 앱이 스스로 접속하는 곳 — 이름, 쓰는 곳, 보내는 정보, 점 색.
 private let hosts: [(name: String, use: String, sends: String, color: Color)] = [
-    ("하나고 학사시스템", "로그인 · 시간표 · 신청 · 게시판", "아이디·비밀번호\nHTTPS", pvBlue),
+    ("하나고 학사시스템", "로그인 · 시간표 · 신청 · 게시판 · 상벌점", "아이디·비밀번호 · 본인확인번호\nHTTPS", pvBlue),
     ("심야면학 사이트", "심야면학 로그인 · 신청", "이름·비밀번호\nHTTPS", pvViolet),
-    ("AI 요약 서버", "Cloudflare · 게시판 글 요약 · 데일리 브리핑 · 급식 특식 · 날씨 · 클래스룸 중계", "글 제목·본문\n과목·일정 제목\n급식 메뉴 이름", pvPink),
+    ("AI 요약 서버", "Cloudflare · 게시판 글 요약 · 데일리 브리핑 · 급식 특식 · 날씨 · 클래스룸 중계 · 사용자 수", "글 제목·본문\n과목·일정 제목\n급식 메뉴 이름\n익명 앱 번호", pvPink),
     ("나이스 교육정보", "급식 칼로리·영양·원산지", "학교 코드·날짜", pvOrange),
     ("하나고 홈페이지", "급식 메뉴", "날짜", pvYellow),
 ]
@@ -53,7 +53,7 @@ struct PrivacyView: View {
                         .padding(.vertical, 6)
                         .accessibilityHidden(true)
                     Text("비밀번호는 이 \(device) 학교만 압니다").font(.title2.bold())
-                    Text("학사시스템 비밀번호는 이 기기의 키체인에 암호화되어 저장되고, 학교 서버로만 보내집니다. 광고나 분석 도구는 들어 있지 않습니다.")
+                    Text("학사시스템 비밀번호는 이 기기의 키체인에 암호화되어 저장되고, 학교 서버로만 보내집니다. 광고나 분석 도구는 들어 있지 않고, 사용자 수만 익명으로 셉니다.")
                         .foregroundStyle(.secondary)
                     Text("앱을 지우고 다시 설치하면 남아 있던 계정 정보도 지웁니다.").foregroundStyle(.secondary)
                     Button { showingMore = true } label: {
@@ -431,7 +431,7 @@ private struct FlowSection: View {
                     }
                 }
             }
-            Fine(text: "AI 요약 서버(Cloudflare)에는 게시판 글, 데일리 브리핑에 쓸 과목·일정 제목, 급식 메뉴 이름만 갑니다. 날씨도 이 서버에서 받으며, 학교(하나고)와 서울 중 어느 곳의 날씨인지만 알립니다. 계정 정보를 다른 곳으로 보내는 코드는 앱 어디에도 없습니다.")
+            Fine(text: "AI 요약 서버(Cloudflare)에는 게시판 글, 데일리 브리핑에 쓸 과목·일정 제목, 급식 메뉴 이름, 사용자 수를 세는 익명 앱 번호만 갑니다. 날씨도 이 서버에서 받으며, 학교(하나고)와 서울 중 어느 곳의 날씨인지만 알립니다. 계정 정보를 다른 곳으로 보내는 코드는 앱 어디에도 없습니다.")
         }
     }
     private func node(_ symbol: String, _ title: String, _ caption: String, _ tint: Color) -> some View {
@@ -478,7 +478,7 @@ private struct CannotSection: View {
         ("비밀번호를 볼 수 없습니다", "비밀번호는 학사시스템에만 곧장 갑니다. 개발자에게 전달될 길이 없습니다.", pvViolet, "eye.slash.fill"),
         ("요약 서버엔 꼭 필요한 글만", "AI 요약 서버(Cloudflare)는 게시판 글의 제목·본문·이미지 주소, 데일리 브리핑에 쓸 과목·일정 제목, 급식 메뉴 이름만 받습니다. 요약을 끄면 게시판 글도 보내지 않습니다. 날씨는 학교와 서울 중 어느 곳인지만 알리고 받습니다.", pvPink, "cloud.fill"),
         ("원격 조작 기능 없음", "서버에서 명령이나 코드를 받아 실행하지 않습니다. 앱이 하는 일을 바꾸려면 새 버전을 내야 합니다.", pvBlue, "arrow.left.arrow.right"),
-        ("사용 기록 수집 없음", "광고·사용 분석·오류 수집 도구를 넣지 않았습니다. 무엇을 봤는지 같은 기록이 어디로도 가지 않습니다.", pvOrange, "chart.bar.xaxis"),
+        ("사용자 수만 셉니다", "광고·사용 분석·오류 수집 도구는 넣지 않았습니다. 하루 한 번, 이름·계정과 이어지지 않는 무작위 앱 번호로 '오늘 쓴 사람이 몇 명인지'만 셉니다. 무엇을 봤는지는 어디로도 가지 않습니다.", pvOrange, "chart.bar.xaxis"),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -495,6 +495,7 @@ private struct EraseSection: View {
         ("계정 연결 해제", "설정 → 계정·학년 → 학사시스템 연동에서 연결 해제를 누르면 바로 지워집니다."),
         ("앱 삭제", "이 기기에 저장된 정보가 함께 지워집니다. iOS 키체인에 남는 계정 정보는 다시 설치해 처음 열 때 앱이 지우며, 백업으로 다른 기기에 옮겨 가지 않습니다."),
         ("AI 요약 서버 기록", "요약은 게시판 글 내용만 담고 180일 뒤 지워집니다. IP 주소는 요청 횟수 제한을 위해 1시간만 셉니다."),
+        ("사용자 수 기록", "무작위 앱 번호를 한 번 더 뒤섞어(해시) 날짜·달별로만 남기고, 날짜 기록은 3일, 달 기록은 40일 뒤 지워집니다. 앱 종류(안드로이드·iOS)와 버전 말고는 아무것도 붙이지 않습니다."),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

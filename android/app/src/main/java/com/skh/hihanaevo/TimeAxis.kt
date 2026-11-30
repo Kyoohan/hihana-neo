@@ -203,6 +203,12 @@ internal fun TimeAxisScreen(
     onOpenClassroomPost: (ClassroomPost) -> Unit,
     onOpenAgenda: (AgendaItem) -> Unit,
     onOpenSchedule: () -> Unit,
+    /** 면학 블록 — 그 날·타임·장소의 신청 화면(도서관이면 도서관 좌석 신청의 그 타임). null 이면 신청·내역 탭. */
+    onOpenStudy: ((LocalDate, StudySession, StudyPlace?) -> Unit)? = null,
+    /** 급식 블록 — 그날 식단의 그 끼니. null 이면 급식 탭(오늘). */
+    onOpenMeal: ((LocalDate, Meal) -> Unit)? = null,
+    /** 외출·외박 블록 — 외출 내역. null 이면 누를 수 없음. */
+    onOpenOuting: (() -> Unit)? = null,
     /** 일정 추가(+) — 보던 날로 새 일정을 엽니다. null 이면 단추를 두지 않습니다. */
     onAddEvent: ((LocalDate) -> Unit)? = null,
     /** 바뀌면 처음 모습(시간 배율, 오늘 지금 근처)으로 — 화면을 버리지 않고 살려 두므로, 홈으로 돌아갈 때마다 올려 줍니다. */
@@ -249,17 +255,20 @@ internal fun TimeAxisScreen(
             if (meal != null) {
                 val menu = allMeals[PlanStore.dayKey(date)]?.items?.get(meal.key).orEmpty()
                 val name = if (meal == Meal.SNACK) "간식" else "${meal.label} 급식"
-                left += AxisEntry(b.start, b.end, name, menu.take(3).joinToString(" · ") { it.name }.ifEmpty { null }, "급식", kind(b.accent)) { onOpenTab(TabIndex.MEAL) }
+                left += AxisEntry(b.start, b.end, name, menu.take(3).joinToString(" · ") { it.name }.ifEmpty { null }, "급식", kind(b.accent)) {
+                    onOpenMeal?.invoke(date, meal) ?: onOpenTab(TabIndex.MEAL)
+                }
             } else {
                 // '수업 중'은 지금 하는 수업에만 맞는 말 — 축엔 다른 날·다른 시각도 있어 수업은 교시와 과목만(공강은 '공강' 한 번).
                 val title = when (val k = b.kind) {
                     is BlockKind.LessonKind -> if (k.lesson.isFree) "${k.period}교시 · 공강" else "${k.period}교시 ${k.lesson.title}"
                     else -> b.headline
                 }
-                // 누르면 관련 화면으로 — 수업은 시간표, 면학 타임은 신청·내역(좌석·장소 신청).
-                val open: (() -> Unit)? = when (b.kind) {
+                // 누르면 관련 화면으로 — 수업은 시간표, 면학 타임은 그 장소·타임의 신청 화면, 외출은 외출 내역.
+                val open: (() -> Unit)? = when (val k = b.kind) {
                     is BlockKind.LessonKind -> { { onOpenTab(TabIndex.SCHEDULE) } }
-                    is BlockKind.StudyKind -> { { onOpenTab(TabIndex.APPLY) } }
+                    is BlockKind.StudyKind -> { { onOpenStudy?.invoke(date, k.session, k.place) ?: onOpenTab(TabIndex.APPLY) } }
+                    is BlockKind.OutingKind -> onOpenOuting
                     else -> null
                 }
                 left += AxisEntry(b.start, b.end, title, b.room, "", kind(b.accent), open)

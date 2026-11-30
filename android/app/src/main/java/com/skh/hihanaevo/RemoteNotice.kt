@@ -47,6 +47,7 @@ object RemoteNoticeStore {
     private const val PREFS = "remote_notice"
     private const val KEY_SEEN = "seen"
     private const val KEY_CHECKED = "checked_at"
+    private const val KEY_INSTALL = "install_id"
     /** 복귀할 때마다 묻지 않게 — 공지는 몇 분 늦어도 됩니다. */
     private const val INTERVAL_MS = 15 * 60_000L
     private const val KEEP_SEEN = 20
@@ -63,7 +64,13 @@ object RemoteNoticeStore {
         val p = prefs(context)
         val now = System.currentTimeMillis()
         if (now - p.getLong(KEY_CHECKED, 0L) < INTERVAL_MS) return@withContext null
-        val request = Request.Builder().url(ENDPOINT).header("x-app", "hihana-neo").build()
+        // 사용자 수(익명) — 공지를 묻는 김에 무작위 앱 번호·앱 종류·버전을 함께 보냅니다(서버가 하루 한 번만 셈, 개인정보 보호 화면에 안내).
+        val request = Request.Builder().url(ENDPOINT)
+            .header("x-app", "hihana-neo")
+            .header("x-install", installId(context))
+            .header("x-platform", "android")
+            .header("x-version", BuildConfig.VERSION_NAME)
+            .build()
         val raw = client.newCall(request).execute().use { res ->
             when (res.code) {
                 200 -> res.body?.string()
@@ -74,6 +81,16 @@ object RemoteNoticeStore {
         p.edit().putLong(KEY_CHECKED, now).apply()
         if (raw.isBlank()) return@withContext null
         parse(JSONObject(raw))?.takeIf { it.id !in seen(context) }
+    }
+
+    /**
+     * 익명 앱 번호 — 처음 부를 때 무작위 UUID 를 만들어 이 기기에만 저장합니다. 이름·학번·계정과 이어지지 않고, 앱을 지우면 사라져
+     * 다시 깔면 새 번호입니다. 서버는 이걸 한 번 더 뒤섞어 '오늘·이번 달에 쓴 사람 수'만 셉니다.
+     */
+    private fun installId(context: Context): String {
+        val p = prefs(context)
+        p.getString(KEY_INSTALL, null)?.let { return it }
+        return java.util.UUID.randomUUID().toString().also { p.edit().putString(KEY_INSTALL, it).apply() }
     }
 
     /** 닫은 공지 — 같은 id 는 다시 띄우지 않습니다. 최근 것만 남깁니다. */

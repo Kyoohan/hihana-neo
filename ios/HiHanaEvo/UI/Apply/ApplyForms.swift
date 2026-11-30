@@ -5,6 +5,8 @@ import SwiftUI
 /// 교과교실 신청 — 건물 → 교실 → 타임(지난 타임은 숨김) → 사유, 교실에 따라 승인 교사와 주의사항 동의.
 /// 아래엔 오늘 내 신청과 취소. 신청·취소는 확인 창에서 한 번 더 눌러야 보냅니다.
 struct ClassroomApplyView: View {
+    /// 처음 고를 타임 번호 — 타임라인의 면학 블록에서 왔을 때. 교실을 고르면 그 교실의 이 타임을 먼저 고릅니다.
+    var initialSession: Int? = nil
     @SharedModel private var model
     @State private var buildings: [ClassroomBuildingOption] = []
     @State private var building: ClassroomBuildingOption?
@@ -51,7 +53,7 @@ struct ClassroomApplyView: View {
                         LabeledContent("승인 방식", value: d.approvalLabel ?? room?.approvalLabel ?? "-").materialRow()
                         if let slots {
                             if slots.isEmpty { Text("오늘 남은 타임이 없습니다").foregroundStyle(.red).materialRow() }
-                            else { Picker("타임", selection: $slot) { ForEach(slots, id: \.self) { Text($0.label).tag(Optional($0)) } }.materialRow() }
+                            else { SlotSegments(choices: slots.map { SlotChoice(id: $0, label: $0.label) }, selection: $slot).materialRow() }
                         } else {
                             HStack { Text("타임"); Spacer(); ProgressView() }.materialRow()
                         }
@@ -127,7 +129,7 @@ struct ClassroomApplyView: View {
                 let now = Date().minutesOfDay
                 let open = try await ClassroomApplyAPI.slots(r.idx).filter { $0.start.map { $0 > now } ?? true }
                 slots = open
-                slot = open.first
+                slot = open.first { sessionNumber($0.label) == initialSession } ?? open.first
             } catch { self.error = applyErrorText(error) }
         }
         .task(id: mineReload) {
@@ -341,5 +343,59 @@ struct OutingApplyView: View {
 extension View {
     @ViewBuilder func applySubtitle(_ text: String?) -> some View {
         if #available(iOS 26.0, *), let text { navigationSubtitle(text) } else { self }
+    }
+}
+
+// MARK: - 타임 고르기 (세그먼트)
+
+/// 타임 이름의 번호 — "평일2타임 21:30~23:10"·"면학 2타임"·"심야 1타임" → 2·2·1. 없으면 nil. 타임라인 블록과 신청 화면의 타임을 맞출 때.
+func sessionNumber(_ label: String) -> Int? {
+    guard let r = label.range(of: #"\d+(?=\s*타임)"#, options: .regularExpression) else { return nil }
+    return Int(label[r])
+}
+
+/// 타임 하나 — 세그먼트 칸에는 짧은 이름("1타임"), 아래 줄에는 그 타임의 시각.
+struct SlotChoice<ID: Hashable>: Identifiable {
+    let id: ID
+    let label: String
+
+    /// "평일1타임 19:00~21:00" → "1타임". 'N타임' 이 없으면 첫 낱말.
+    var short: String {
+        if let r = label.range(of: #"\d+타임"#, options: .regularExpression) { return String(label[r]) }
+        return label.split(separator: " ").first.map(String.init) ?? label
+    }
+
+    /// "평일1타임 19:00~21:00" → "19:00~21:00" — 첫 낱말 뒤의 나머지. 없으면 nil.
+    var detail: String? {
+        guard let space = label.firstIndex(of: " ") else { return nil }
+        let rest = label[label.index(after: space)...].trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? nil : rest
+    }
+}
+
+/**
+ * 타임 고르기 — 한 번 눌러 바로 고르는 세그먼트(안드로이드의 타임 칩과 같은 한 번 누름). 예전엔 메뉴라 눌러서 펼친 뒤 한 번 더
+ * 눌러야 했습니다(2026-11-29 사용자 요청). iOS 26 이상에서는 시스템이 Liquid Glass 로 그립니다(누르거나 끌 때 선택이 유리처럼
+ * 떠서 따라옴). 칸이 6개 이상이면 좁아 글자가 잘리므로 예전처럼 메뉴로.
+ */
+struct SlotSegments<ID: Hashable>: View {
+    let choices: [SlotChoice<ID>]
+    @Binding var selection: ID?
+
+    var body: some View {
+        if choices.count > 5 {
+            Picker("타임", selection: $selection) { ForEach(choices) { Text($0.label).tag(Optional($0.id)) } }
+                .pickerStyle(.menu)
+        } else {
+            VStack(spacing: 6) {
+                Picker("타임", selection: $selection) { ForEach(choices) { Text($0.short).tag(Optional($0.id)) } }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                if let detail = choices.first(where: { $0.id == selection })?.detail {
+                    Text(detail).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
     }
 }

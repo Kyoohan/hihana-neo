@@ -397,11 +397,11 @@ internal sealed interface MidnightHistoryState {
 // MARK: - 신청 화면
 
 @Composable
-fun MidnightStudyScreen(onDismiss: () -> Unit) {
+fun MidnightStudyScreen(onDismiss: () -> Unit, initialSession: Int = 1) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loggedIn by remember { mutableStateOf(MidnightSessionStore.isLoggedIn(context)) }
-    var session by remember { mutableStateOf(1) }
+    var session by remember { mutableStateOf(initialSession) }
     var floor by remember { mutableStateOf<Int?>(null) }
     var data by remember { mutableStateOf<MidnightDashboard?>(null) }
     var loading by remember { mutableStateOf(false) }

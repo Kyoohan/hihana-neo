@@ -121,6 +121,8 @@ struct AboutView: View {
                     Text(u.notes.isEmpty ? "누르면 SideStore가 새 버전을 받아 설치합니다. 앱 데이터는 그대로 남습니다." : u.notes)
                 } else if let e = updater.lastError {
                     Text(e)
+                } else if updater.upToDate {
+                    Text("최신 버전이 설치되어 있습니다.")
                 } else {
                     Text("SideStore에 소스를 한 번 추가해 두면 새 버전이 나왔을 때 SideStore에서도 알려 줍니다.")
                 }

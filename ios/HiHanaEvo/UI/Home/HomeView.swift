@@ -492,7 +492,7 @@ private struct MealTile: View {
     var body: some View {
         let pick = model.mealPick(now: now)
         let label = pick.map { ($0.tomorrow ? "내일 " : "") + $0.meal.label } ?? "급식"
-        let time = pick.map { String(format: "%02d:%02d", $0.meal.range.start / 60, $0.meal.range.start % 60) }
+        let time = pick.map { p in let r = p.meal.range(on: p.date, holidays: model.holidays); return String(format: "%02d:%02d", r.start / 60, r.start % 60) }
         let list = pick.flatMap { $0.meals.items[$0.meal] } ?? []
         let names = list.map(\.name)
         BentoTile(label: label, symbol: "fork.knife", accent: Color(argb: 0xFFF08A3C), trailing: time, action: { model.nav.open(.meal(pick?.tomorrow == true ? today.adding(days: 1) : nil)) }) {

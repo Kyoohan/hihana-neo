@@ -44,6 +44,7 @@ enum DebugRoutes {
             case "classroomApply": .quickApply(.classroom)
             case "outingHistory": .history(.outing)
             case "libraryHistory": .history(.library)
+            case "penalty": .penalty
             default: nil
             }
             if let r { Navigator.shared.open(r) }
@@ -55,6 +56,30 @@ enum DebugRoutes {
                 Navigator.shared.present(DebugFullScreenPhoto(urls: [MealClient.fullURL(file), MealParser.thumbURL(file)].compactMap { $0 }))
             }
         }
+    }
+
+    /// `-penaltyDemo list|pin` — 상벌점 화면을 포털 없이 지어낸 기록(또는 본인확인 칸)으로. 시연·화면 확인용.
+    static var penaltyDemo: String? { UserDefaults.standard.string(forKey: "penaltyDemo") }
+
+    static func penaltySample(_ board: PenaltyBoard) -> PenaltyRecord {
+        func row(_ y: String, _ g: Int, _ d: String, _ mp: String, _ code: String, _ p: Int, _ item: String, _ cont: String, carry: String = "N") -> [String: Any] {
+            ["pm_year": y, "pm_grade": g, "pst_dt": d, "pht_mp": mp, "ph_cd": code, "pht_point": p, "pht_fw_gubun": carry,
+             "ph_cd_name": item, "pht_cont": cont, "t_mem_name": "담당 선생님", "inputdate": "\(d) 10:00:00.0"]
+        }
+        let rows: [[String: Any]] = board == .school ? [
+            row("2026", 2, "2026-11-12", "A", "PT01010200", 2, "상점활동 2", "체육대회 진행 도우미"),
+            row("2026", 2, "2026-07-03", "M", "PT00000400", 1, "지각", "등교 지각"),
+            row("2026", 2, "2026-03-03", "A", "PT01010200", 2, "상점활동 2", "입학식 도우미"),
+            row("2026", 2, "2026-03-01", "M", "CARRY", 3, "전년도 이월", "학교 상벌점 전년도 이월", carry: "Y"),
+            row("2025", 1, "2025-05-27", "M", "PT00000500", 2, "무단결과", "수업 무단 결과"),
+            row("2025", 1, "2025-04-21", "M", "PT00000400", 1, "지각", "등교 지각"),
+        ] : [
+            row("2026", 2, "2026-10-19", "A", "SPT00000600", 1, "생활관활동 우수참여자 1", "호실 모의규정 우수"),
+            row("2026", 2, "2026-07-13", "M", "SPT00201000", 1, "정리정돈 위반", "호실 정리 미흡"),
+            row("2026", 2, "2026-06-29", "M", "SPT00201000", 1, "정리정돈 위반", "호실 정리 미흡"),
+            row("2026", 2, "2026-03-14", "A", "SPT00000600", 1, "생활관활동 우수참여자 1", "층 대청소 참여"),
+        ]
+        return PenaltyAPI.parse(["result": "success", "pst_view_gubun": board == .school ? "A" : "C", "paging": ["result": rows]])
     }
 }
 #endif

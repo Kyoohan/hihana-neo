@@ -444,7 +444,12 @@ internal fun ConfirmSendDialog(
  * 아래에는 오늘 내 신청과 취소 버튼. 신청·취소는 확인 창에서 한 번 더 눌러야 보내고, 결과는 오늘 내 신청을 다시 받아 보여 줍니다.
  */
 @Composable
-fun ClassroomApplyScreen(onDismiss: () -> Unit, onOpenPortal: () -> Unit) {
+fun ClassroomApplyScreen(
+    onDismiss: () -> Unit,
+    onOpenPortal: () -> Unit,
+    /** 처음 고를 타임 번호 — 타임라인의 면학 블록에서 왔을 때. 교실을 고르면 그 교실의 이 타임을 먼저 고릅니다. */
+    initialSession: Int? = null,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = remember { PlanStore.today() }
@@ -504,7 +509,7 @@ fun ClassroomApplyScreen(onDismiss: () -> Unit, onOpenPortal: () -> Unit) {
         // 포털처럼 이미 시작한 타임은 고를 수 없습니다 — 아예 빼고, 남은 첫 타임을 고릅니다.
         val open = guarded { ClassroomApplyApi.slots(context, r.idx) }.orEmpty().filter { it.start == null || it.start.isAfter(now) }
         slots = open
-        slot = open.firstOrNull()
+        slot = open.firstOrNull { sessionNumber(it.label) == initialSession } ?: open.firstOrNull()
     }
     LaunchedEffect(mineReload) {
         mineError = null

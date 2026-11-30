@@ -23,8 +23,8 @@ android {
         applicationId = "com.yhjang.timetable"
         minSdk = 26
         targetSdk = 37
-        versionCode = 154
-        versionName = "15.4"
+        versionCode = 155
+        versionName = "15.5"
 
         // 앱 내 업데이트가 최신 릴리스를 읽을 GitHub 저장소(owner/repo). gradle.properties 의 updateRepo 로 지정하며,
         // 비어 있으면 업데이트 확인을 건너뜁니다.
@@ -39,6 +39,8 @@ android {
         buildConfigField("String", "NEIS_KEY", "\"$neisKey\"")
         // 개발 빌드인지 — BuildConfig.DEBUG 는 디버그 가능 여부를 따르는데 개발 빌드도 디버그 불가로 빌드하므로(아래) 따로 둡니다.
         buildConfigField("boolean", "DEV", "false")
+        // 개발 빌드의 업데이트 확인 주소 — 공개판은 비워 둡니다(개발자 메뉴의 확인 항목만 씀).
+        buildConfigField("String", "DEV_UPDATE_URL", "\"\"")
     }
 
     // 릴리스 서명 — CI(또는 로컬)에서 환경 변수로 키스토어를 넘기면 그걸로, 없으면 디버그 키로 서명합니다.
@@ -58,7 +60,7 @@ android {
     buildTypes {
         // 디버그 빌드는 패키지 이름을 달리 해 릴리스 앱과 나란히 설치됩니다 ("HiHana Evo (dev)") —
         // 서명이 달라 매번 지우고 다시 깔던 불편을 없애기 위함. 데이터(로그인·설정·위젯)는 서로 따로이고,
-        // 앱 내 업데이트는 끕니다 (릴리스 APK 를 dev 위에 덮을 수 없으므로).
+        // 공개·알파 릴리스 업데이트는 끕니다(릴리스 APK 를 dev 위에 덮을 수 없으므로). 대신 개발 빌드끼리 — 이 Mac 의
         debug {
             // 설치 ID 는 아래 androidComponents 에서 com.skh.hihanaevo.dev 로.
             versionNameSuffix = "-dev"

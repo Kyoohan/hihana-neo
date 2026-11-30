@@ -34,6 +34,7 @@ import com.skh.hihanaevo.ui.OneUiDivider
 import com.skh.hihanaevo.ui.OneUiGroupColumn
 import com.skh.hihanaevo.ui.OneUiListItem
 import com.skh.hihanaevo.ui.OneUiSectionTitle
+import com.skh.hihanaevo.ui.OneUiTextField
 
 /**
  * Dev 탭 (디버그 빌드 전용) — 새로 넣은 기능을 조건 없이 바로 열어 볼 수 있는 버튼 모음.
@@ -43,9 +44,6 @@ import com.skh.hihanaevo.ui.OneUiSectionTitle
 fun DevTab(
     contentPadding: PaddingValues,
     onShowExactAlarmPrompt: () -> Unit,
-    onOpenSeats: (SeatService) -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenAccount: () -> Unit,
     onRefreshLive: () -> Unit,
     onStartTour: (TourKind) -> Unit,
     /** 학사일정을 캐시 무시하고 새로 받기 — 걸린 시간을 토스트로. 시트엔 끌어내려 새로고침이 없어 확인용으로. */
@@ -56,8 +54,10 @@ fun DevTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showingOpening by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    var sampleDialog by remember { mutableStateOf(false) }
-    var devNotice by remember { mutableStateOf<String?>(null) }
+    // 업데이트 화면 미리 보기 — 1 = 지금 모양, 2 = 리본 로고 안.
+    var updaterPreview by remember { mutableStateOf<Int?>(null) }
+    // 결과 안내 — (제목, 내용).
+    var devNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
     Column(
         if (embedded) Modifier.fillMaxWidth()
         else Modifier
@@ -82,12 +82,6 @@ fun DevTab(
             )
             OneUiDivider()
             OneUiListItem(
-                title = "업데이트 투어 (13.x → 15.2)",
-                subtitle = "바뀐 것만 — 클래스룸 · 데일리 브리핑 · 새 조작법 · 홈 · 타임라인 · 한곳에 모은 일정 · 내 일정 · 날씨 · 알림·요약 · 아이콘 · (배경 사진을 쓰면) 배경 고르기 · 하루 전체 Now Bar · 외출·외박 승인 알림 · 그 밖에 (+ 권한이 빠졌으면 권한) · 클래스룸 연결",
-                onClick = { onStartTour(TourKind.UPDATE) },
-            )
-            OneUiDivider()
-            OneUiListItem(
                 title = "새 기능 투어 (14.x·15.0·15.1 → 15.2)",
                 subtitle = "오프닝 없이 — (14.3 투어를 못 봤으면 클래스룸 과제·내 일정·날씨·그 밖에) · 하루 전체 Now Bar (+ 막대 모양 고르기) · 외출·외박 승인 알림 · 그 밖에 (+ 권한) (+ 클래스룸 미연결이면 연결)",
                 onClick = { onStartTour(TourKind.WHATS_NEW) },
@@ -98,6 +92,45 @@ fun DevTab(
                 subtitle = "HiHana Evo — 리본 세 갈래가 날아와 로고로 펼쳐지는 투어 첫 장면 (누르면 닫힘)",
                 onClick = { showingOpening = true },
             )
+            OneUiDivider()
+            OneUiListItem(
+                title = "업데이트 화면 보기 — 지금 모양",
+                subtitle = "유리 카드 · 버전 로고 · 리본 빛깔 막대. 받지 않고 진행만 흉내 내요(약 7초, 뒤로 가기로 닫기)",
+                onClick = { updaterPreview = 1 },
+            )
+            OneUiDivider()
+            OneUiListItem(
+                title = "업데이트 화면 보기 — 리본 로고 안",
+                subtitle = "리본이 로고로 감싸졌다 풀렸다 하며 받는 중을 대신하고, 아래에 새로운 점",
+                onClick = { updaterPreview = 2 },
+            )
+        }
+        updaterPreview?.let { kind ->
+            // 진짜로 받지 않고 진행만 흉내 — 처음 0.8초는 크기를 모르는 '준비하는 중', 그다음 6초에 걸쳐 0→100%, 다 차면 닫힘.
+            val info = remember {
+                val entry = CHANGELOG.firstOrNull()
+                UpdateInfo(
+                    versionName = entry?.version ?: BuildConfig.VERSION_NAME.removeSuffix("-dev"),
+                    apkUrl = "",
+                    notes = entry?.items.orEmpty().joinToString("\n") { "- $it" },
+                    publishedAt = null,
+                )
+            }
+            var progress by remember(kind) { mutableStateOf(-1f) }
+            androidx.compose.runtime.LaunchedEffect(kind) {
+                kotlinx.coroutines.delay(800)
+                val start = android.os.SystemClock.uptimeMillis()
+                while (true) {
+                    val p = (android.os.SystemClock.uptimeMillis() - start) / 6000f
+                    progress = p.coerceAtMost(1f)
+                    if (p >= 1f) break
+                    kotlinx.coroutines.delay(50)
+                }
+                kotlinx.coroutines.delay(600)
+                updaterPreview = null
+            }
+            val state = UpdateState.Downloading(info, progress)
+            if (kind == 1) UpdaterWindow(state) { updaterPreview = null } else UpdaterWindowEvo(state) { updaterPreview = null }
         }
         if (showingOpening) {
             androidx.compose.ui.window.Dialog(
@@ -107,28 +140,9 @@ fun DevTab(
         }
         Spacer(Modifier.height(16.dp))
 
-        // 오늘이 귀가 기간이면 홈의 남은 일정이 비므로, 다음 평일(귀가 기간 아닌 날) 15:05 기준으로 미리 봅니다.
-        OneUiSectionTitle("홈 남은 일정 미리보기")
-        val previewDate = remember {
-            generateSequence(PlanStore.today().plusDays(1)) { it.plusDays(1) }
-                .take(30)
-                .firstOrNull { it.dayOfWeek.value <= 5 && Timetable.homeStay(it) == null }
-                ?: PlanStore.today()
-        }
-        Text(
-            "${previewDate.monthValue}/${previewDate.dayOfMonth} 15:05 기준",
-            style = MaterialTheme.typography.bodySmall,
-            color = onPageVariantColor(),
-            modifier = Modifier.padding(start = OneUi.RowPadding, bottom = 6.dp),
-        )
-        UpcomingPreview(previewDate, previewDate.atTime(15, 5))
-        Spacer(Modifier.height(16.dp))
-
-        OneUiSectionTitle("다이얼로그")
+        OneUiSectionTitle("안내")
         OneUiGroupColumn {
             OneUiListItem(title = "알람 및 리마인더 권한 안내", subtitle = "설치·업데이트 직후 한 번 뜨는 그 다이얼로그", onClick = onShowExactAlarmPrompt)
-            OneUiDivider()
-            OneUiListItem(title = "샘플 다이얼로그", subtitle = "아래 시트 위치·블러 확인용", onClick = { sampleDialog = true })
             OneUiDivider()
             OneUiListItem(
                 title = "안내 기록 초기화",
@@ -149,25 +163,6 @@ fun DevTab(
             OneUiListItem(title = "게시글 일정 지우기", subtitle = "AI 가 뽑아 둔 일정 보관함 비우기(요약 캐시는 그대로)", onClick = { BoardAgendaStore.clear(context) })
             OneUiDivider()
             OneUiListItem(title = "학사일정 새로 받기", subtitle = "캐시를 무시하고 4주치를 다시 받아 걸린 시간과 개수를 토스트로", onClick = onReloadSchedule)
-        }
-        Spacer(Modifier.height(16.dp))
-
-        OneUiSectionTitle("좌석 신청")
-        OneUiGroupColumn {
-            OneUiListItem(title = "면학실 좌석 화면", onClick = { onOpenSeats(SeatService.STUDY_ROOM) })
-            OneUiDivider()
-            OneUiListItem(title = "도서관 좌석 화면", onClick = { onOpenSeats(SeatService.LIBRARY) })
-            OneUiDivider()
-            OneUiListItem(
-                title = "포털 페이지 JS 조사 → 로그",
-                subtitle = "study-apply.do / library-apply.do 를 HTML 로 받아 기기 등록 코드 주변을 HanaDiscover 로그에",
-                onClick = {
-                    scope.launch {
-                        HanaApplyApi.dumpPageScript(context, "/main/studyroom/study-apply.do")
-                        HanaApplyApi.dumpPageScript(context, "/main/library/library-apply.do")
-                    }
-                },
-            )
         }
         Spacer(Modifier.height(16.dp))
 
@@ -235,39 +230,48 @@ fun DevTab(
                 title = "심야면학 일정 지우기",
                 onClick = { MidnightSchedule.clear(context); onRefreshLive() },
             )
-            OneUiDivider()
-            OneUiListItem(
-                title = "실시간 일정 스위치 상태",
-                subtitle = if (LiveActivity.isEnabled(context)) "켜짐" else "꺼짐",
-                onClick = onOpenSettings,
-            )
         }
         Spacer(Modifier.height(16.dp))
 
-        OneUiSectionTitle("기타")
+        // 2026-11-28 처럼 서버 주소가 끊겼을 때 폰에서 바로 알아보려고 — 요약·브리핑·날씨·공지 서버와 앱 업데이트 서버에 한 번씩 접속.
+        OneUiSectionTitle("서버 · 업데이트")
         OneUiGroupColumn {
-            OneUiListItem(title = "설정 열기", onClick = onOpenSettings)
+            OneUiListItem(
+                title = "서버 연결 확인",
+                subtitle = "요약 서버와 업데이트 서버에 접속해 응답을 봅니다 — 주소가 끊기면 '연결 안 됨'",
+                onClick = { scope.launch { devNotice = "서버 연결" to DevChecks.servers() } },
+            )
             OneUiDivider()
-            OneUiListItem(title = "계정 시트 열기", onClick = onOpenAccount)
+            OneUiListItem(
+                title = "사용자 통계",
+                subtitle = "오늘·최근 7일·이번 달에 앱을 연 사람 수(익명 앱 번호 기준)와 안드로이드·iOS, 버전별",
+                onClick = { scope.launch { devNotice = "사용자 통계" to DevChecks.users() } },
+            )
+            OneUiDivider()
+            OneUiListItem(
+                title = "개발 빌드 서버 확인",
+                subtitle = "설치된 빌드 ${BuildConfig.DEV_BUILD} 과 dev-build 에 올라간 빌드 번호·변경 사항",
+                onClick = { scope.launch { devNotice = "개발 빌드" to DevChecks.devBuild() } },
+            )
+            OneUiDivider()
+            OneUiListItem(
+                title = "이 기기 AI 요약 지우기",
+                subtitle = "폰에 저장한 게시글 요약을 비워, 다음에 열 때 서버에서 새로(링크 빼기 등 새 규칙으로) 받습니다",
+                onClick = {
+                    PostSummarizer.clearLocal(context)
+                    devNotice = "AI 요약" to "이 기기에 저장된 요약을 지웠어요."
+                },
+            )
         }
         Spacer(Modifier.height(40.dp))
     }
 
-    devNotice?.let { message ->
+    devNotice?.let { (title, message) ->
         OneUiDialog(
             onDismissRequest = { devNotice = null },
-            title = "학번·이름",
+            title = title,
             buttons = listOf(OneUiDialogButton("확인", { devNotice = null })),
         ) { Text(message, style = MaterialTheme.typography.bodyMedium) }
     }
 
-    if (sampleDialog) {
-        OneUiDialog(
-            onDismissRequest = { sampleDialog = false },
-            title = "샘플 다이얼로그",
-            buttons = listOf(OneUiDialogButton("취소", { sampleDialog = false }), OneUiDialogButton("확인", { sampleDialog = false })),
-        ) {
-            Text("화면 아래에 시트처럼 뜨고, 뒤 화면과 시트 자체가 흐려져야 합니다.", style = MaterialTheme.typography.bodyMedium)
-        }
-    }
 }

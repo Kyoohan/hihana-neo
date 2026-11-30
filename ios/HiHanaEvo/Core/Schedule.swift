@@ -16,6 +16,9 @@ enum Schedule {
     static let lunch = (start: 12 * 60 + 10, end: 13 * 60 + 10)
     static let dinner = (start: 17 * 60 + 50, end: 19 * 60)
     static let snack = (start: 21 * 60, end: 21 * 60 + 30)
+    /// 주말·휴일 아침·점심 — 평일보다 길고 늦습니다(2026-11-29 사용자 확인: 아침 06:50~08:30, 점심 12:00~13:30). 저녁·간식은 평일과 같음.
+    static let weekendBreakfast = (start: 6 * 60 + 50, end: 8 * 60 + 30)
+    static let weekendLunch = (start: 12 * 60, end: 13 * 60 + 30)
     /// 등교 및 조회 — 아침시간이 끝난 뒤 쉬는 시간 전까지.
     static let morningAssemblyEnd = 8 * 60 + 10
     /// 면학이 끝난 뒤 이 시각 전까지는 아무것도 보이지 않습니다.
@@ -192,8 +195,22 @@ enum Schedule {
             // ===== 주말·휴일 =====
             let wake = min(wakeTime, Sessions.weekend1.start)
             if wake > 0 { result.append(Block(kind: .blank, start: at(0), end: at(wake))) }
-            let restLabel = context.holidays[date].map { "\($0) · 수업 없음" } ?? "주말 · 수업 없음"
-            result.append(gap(Gap(label: restLabel, fallbackTitle: "수업 없음", caption: "1타임까지", next: nextStudy(.weekend1), accent: .idle), wake, Sessions.weekend1.start))
+            // 기상 → 아침시간(~08:30) → 수업 없음 → 점심시간(12:00~13:30) → 1타임. 예전엔 기상부터 1타임까지가 통째로
+            // '수업 없음'이라 주말 타임라인에 아침·점심 급식이 없었습니다(학교는 주말에도 세 끼 — NEIS 급식으로 확인). 안드로이드 Timetable.kt 와 같음.
+            let next1 = nextStudy(.weekend1)
+            var cursor = wake
+            if weekendBreakfast.end > cursor {
+                result.append(gap(Gap(label: "아침시간", fallbackTitle: "아침시간", caption: "1타임까지", next: next1, accent: .breakfast), cursor, weekendBreakfast.end))
+                cursor = weekendBreakfast.end
+            }
+            let lunchStart = max(cursor, weekendLunch.start)
+            if lunchStart > cursor {
+                let restLabel = context.holidays[date].map { "\($0) · 수업 없음" } ?? "주말 · 수업 없음"
+                result.append(gap(Gap(label: restLabel, fallbackTitle: "수업 없음", caption: "1타임까지", next: next1, accent: .idle), cursor, lunchStart))
+            }
+            if Sessions.weekend1.start > lunchStart {
+                result.append(gap(Gap(label: "점심시간", fallbackTitle: "점심시간", caption: "1타임까지", next: next1, accent: .lunch), lunchStart, Sessions.weekend1.start))
+            }
             result.append(studyBlock(.weekend1))
             result.append(gap(Gap(label: "쉬는 시간", fallbackTitle: "쉬는 시간", caption: "2타임까지", next: nextStudy(.weekend2), accent: .breakTime), Sessions.weekend1.end, Sessions.weekend2.start))
             result.append(studyBlock(.weekend2))

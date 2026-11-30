@@ -533,6 +533,21 @@ private fun HiHanaEvoAppContent(
     var mealWeekMode by rememberSaveable { mutableStateOf(false) }
     var selectedMealDay by rememberSaveable { mutableStateOf(PlanStore.dayKey(PlanStore.today())) }
     // 급식 일간·주간 전환(헤더 버튼) — 일간 보기로 돌아오면 주간에서 고른 날짜를 버리고 오늘로 돌아갑니다.
+    // 타임라인의 급식 블록에서 열 때 스크롤할 끼니 — 바뀔 때마다(tick) 급식 화면이 그 끼니로 갑니다.
+    var mealFocus by remember { mutableStateOf<Meal?>(null) }
+    var mealFocusTick by remember { mutableStateOf(0) }
+
+    /**
+     * 타임라인의 급식 블록 → 그날 식단의 그 끼니(2026-11-29 사용자 제보: 아침 급식을 눌러도 아침으로 가지 않음). 급식 일간 보기는
+     * 오늘만 보여 주므로 다른 날이면 주간 보기로 그날을 엽니다.
+     */
+    fun focusMealFrom(date: LocalDate, meal: Meal) {
+        selectedMealDay = PlanStore.dayKey(date)
+        if (date != PlanStore.today()) mealWeekMode = true
+        mealFocus = meal
+        mealFocusTick++
+    }
+
     fun toggleMealWeek() {
         mealWeekMode = !mealWeekMode
         if (!mealWeekMode) selectedMealDay = PlanStore.dayKey(PlanStore.today())
@@ -653,6 +668,28 @@ private fun HiHanaEvoAppContent(
     var quickHistory by remember { mutableStateOf<ApplyService?>(null) }
     var showingQuickClassroomStatus by remember { mutableStateOf(false) }
     var showingMidnight by remember { mutableStateOf(false) }
+    var showingPenalty by remember { mutableStateOf(false) }
+    // 타임라인의 면학 블록에서 열 때 처음 고를 타임 번호(면학 N타임) — 좌석·교과교실·심야면학 화면.
+    var seatSession by remember { mutableStateOf<Int?>(null) }
+    var classroomApplySession by remember { mutableStateOf<Int?>(null) }
+    var midnightSession by remember { mutableStateOf(1) }
+
+    /**
+     * 타임라인의 면학 블록을 누르면 그 장소·타임의 신청 화면으로(2026-11-29 사용자 요청: '면학 2타임 도서관'을 누르면 도서관 신청의
+     * 2타임). 신청 화면은 오늘 타임만 다루므로 오늘 블록일 때만 그 타임을 미리 고르고, 다른 날이면 화면만 엽니다(심야면학은 그대로).
+     * 생활관·방과후·1인2기·미설정처럼 신청 화면이 따로 없는 곳은 예전처럼 신청·내역 탭.
+     */
+    fun openStudy(date: LocalDate, session: StudySession, place: StudyPlace?, fallback: () -> Unit) {
+        val number = sessionNumber(session.name)
+        val pick = number.takeIf { date == PlanStore.today() }
+        when (place) {
+            is StudyPlace.Library -> { seatSession = pick; seatService = SeatService.LIBRARY }
+            is StudyPlace.StudyRoom -> { seatSession = pick; seatService = SeatService.STUDY_ROOM }
+            is StudyPlace.ClassroomPlace -> { classroomApplySession = pick; quickApply = ApplyService.CLASSROOM }
+            is StudyPlace.Midnight -> { midnightSession = number ?: 1; showingMidnight = true }
+            else -> fallback()
+        }
+    }
 
     // 알리미
     var alimList by remember { mutableStateOf<List<HanaAlim>>(emptyList()) }
@@ -1028,7 +1065,8 @@ private fun HiHanaEvoAppContent(
         val found = runCatching { AppUpdater.check(context) }.getOrNull() ?: cached
         if (found != null) {
             updateState = UpdateState.Available(found)
-            if (!UpdatePromptStore.dismissedRecently(context, found.versionName)) majorUpdatePrompt = found
+            // 개발 빌드는 새 빌드마다 '중대한 업데이트' 창을 띄우지 않고 정보 화면·알림 점으로만 알립니다.
+            if (!BuildConfig.DEV && !UpdatePromptStore.dismissedRecently(context, found.versionName)) majorUpdatePrompt = found
         }
     }
 
@@ -1601,7 +1639,9 @@ private fun HiHanaEvoAppContent(
                 sideBySideMeals = false,
                 resetTick = 0,
                 modifier = Modifier.fillMaxSize(),
-                focusMeal = if (mealWeekMode) null else currentMeal(today, mealDays[PlanStore.dayKey(today)], null, now)?.meal,
+                focusMeal = mealFocus ?: if (mealWeekMode) null else currentMeal(today, mealDays[PlanStore.dayKey(today)], null, now)?.meal,
+                focusTick = mealFocusTick,
+                onFocused = { mealFocus = null },
             )
             TabIndex.APPLY, TabIndex.BOARD -> AcademicTab(
                 subTab = if (target == TabIndex.APPLY) 2 else 1,
@@ -1927,14 +1967,14 @@ private fun HiHanaEvoAppContent(
                     sideBySideMeals = large && contentArea >= 780.dp,
                     resetTick = resetTick,
                     modifier = Modifier.fillMaxSize(),
+                    focusMeal = mealFocus,
+                    focusTick = mealFocusTick,
+                    onFocused = { mealFocus = null },
                 )
 
                 TabIndex.DEV -> DevTab(
                     contentPadding = tabContentPadding,
                     onShowExactAlarmPrompt = { showingExactAlarmPrompt = true },
-                    onOpenSeats = { seatService = it },
-                    onOpenSettings = { showingSettings = true },
-                    onOpenAccount = { showingAccountSheet = true },
                     onRefreshLive = { scope.launch { runCatching { LiveActivity.update(context) } } },
                     onReloadSchedule = {
                         scope.launch {
@@ -2302,6 +2342,9 @@ private fun HiHanaEvoAppContent(
                         largeTimeline = false
                         if (target == AXIS_ACADEMIC) { scheduleSubTab = 1; tab = TabIndex.SCHEDULE } else tab = target
                     },
+                    onOpenStudy = { date, session, place -> openStudy(date, session, place) { largeTimeline = false; tab = TabIndex.APPLY } },
+                    onOpenMeal = { date, meal -> focusMealFrom(date, meal); largeTimeline = false; tab = TabIndex.MEAL },
+                    onOpenOuting = { quickHistory = ApplyService.OUTING },
                     onOpenPost = { openBoardPost(it) },
                     onOpenClassroomPost = { openClassroomPost(it, pane = false) },
                     onOpenAgenda = { openAgenda(it) },
@@ -2455,6 +2498,9 @@ private fun HiHanaEvoAppContent(
                     boardPosts = homeBoardPosts,
                     classroom = classroomSnapshot.takeIf { classroomConnected },
                     onOpenTab = openAxisTab,
+                    onOpenStudy = { date, session, place -> openStudy(date, session, place) { openAxisTab(TabIndex.APPLY) } },
+                    onOpenMeal = { date, meal -> focusMealFrom(date, meal); openAxisTab(TabIndex.MEAL) },
+                    onOpenOuting = { quickHistory = ApplyService.OUTING },
                     onOpenPost = { openBoardPost(it) },
                     onOpenClassroomPost = { openClassroomPost(it, pane = false) },
                     onOpenAgenda = { openAgenda(it) },
@@ -2503,6 +2549,7 @@ private fun HiHanaEvoAppContent(
                 QuickLink("study_history", "면학실 내역", { painterResource(R.drawable.ic_query_stats) }, Color(0xFF6F8BE8)) { quickHistory = ApplyService.STUDY_ROOM },
                 QuickLink("outing_history", "외출 내역", { painterResource(R.drawable.ic_home_stay) }, Color(0xFF4FAE85)) { quickHistory = ApplyService.OUTING },
                 QuickLink("classroom_status", "교실별 현황", { painterResource(R.drawable.ic_school) }, Color(0xFF2E9FAE)) { showingQuickClassroomStatus = true },
+                QuickLink("penalty", "상벌점", { painterResource(R.drawable.ic_merit) }, Color(0xFFE0883A)) { showingPenalty = true },
             ),
         )
         // ⊞ 에서 고른 화면 — 아래에서 올라오는 시트. 예전 탭 화면의 틀은 그리지 않습니다.
@@ -2645,7 +2692,8 @@ private fun HiHanaEvoAppContent(
 
     when (quickApply) {
         ApplyService.CLASSROOM -> ClassroomApplyScreen(
-            onDismiss = { quickApply = null },
+            initialSession = classroomApplySession,
+            onDismiss = { quickApply = null; classroomApplySession = null },
             onOpenPortal = {
                 quickApply = null
                 webPage = HanaWebPage("$PORTAL_BASE${ApplyService.CLASSROOM.applyPath}", ApplyService.CLASSROOM.label, resyncOnClose = true)
@@ -2677,12 +2725,20 @@ private fun HiHanaEvoAppContent(
         }
     }
     if (showingQuickClassroomStatus) ClassroomStatusScreen(onDismiss = { showingQuickClassroomStatus = false })
-    if (showingMidnight) MidnightStudyScreen(onDismiss = { showingMidnight = false })
+    if (showingPenalty) PenaltyScreen(
+        onDismiss = { showingPenalty = false },
+        onOpenPortal = { board ->
+            showingPenalty = false
+            webPage = HanaWebPage("$PORTAL_BASE${board.page}", "${board.label} 상벌점")
+        },
+    )
+    if (showingMidnight) MidnightStudyScreen(onDismiss = { showingMidnight = false; midnightSession = 1 }, initialSession = midnightSession)
 
     seatService?.let { service ->
         LibraryApplyScreen(
             service = service,
-            onDismiss = { seatService = null },
+            initialSession = seatSession,
+            onDismiss = { seatService = null; seatSession = null },
             // 자리를 잡거나 취소하면 오늘·주·위젯의 면학 위치를 바로 새로 받습니다.
             onChanged = { scope.launch { syncFromHana() } },
         )
@@ -2881,9 +2937,6 @@ private fun HiHanaEvoAppContent(
                     contentPadding = PaddingValues(0.dp),
                     embedded = true,
                     onShowExactAlarmPrompt = { showingExactAlarmPrompt = true },
-                    onOpenSeats = { seatService = it },
-                    onOpenSettings = {},
-                    onOpenAccount = { showingAccountSheet = true },
                     onRefreshLive = { scope.launch { runCatching { LiveActivity.update(context) } } },
                     onReloadSchedule = {
                         scope.launch {
@@ -4179,22 +4232,28 @@ private fun MealTab(
     sideBySideMeals: Boolean = false,
     /** 바뀌면 맨 위로 — 탭에 다시 들어올 때. */
     resetTick: Int = 0,
-    /** 열 때 이 끼니로 — 홈 급식 칸이 보여 주던 끼니(저녁 칸을 눌렀는데 아침부터 보이지 않게). */
+    /** 열 때 이 끼니로 — 홈 급식 칸이 보여 주던 끼니(저녁 칸을 눌렀는데 아침부터 보이지 않게), 타임라인에서 누른 끼니. */
     focusMeal: Meal? = null,
+    /** 바뀔 때마다 [focusMeal] 로 다시 — 타임라인에서 끼니를 누를 때마다 올라갑니다(0 은 처음 열 때 한 번만). */
+    focusTick: Int = 0,
+    /** 타임라인에서 고른 끼니로 옮긴 뒤 — 고른 끼니를 지워, 나중에 급식을 그냥 열 때 그 끼니로 다시 가지 않게. */
+    onFocused: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(resetTick) { listState.scrollToItem(0) }
     val items = dayMeals?.items.orEmpty()
     val photos = dayMeals?.photos.orEmpty()
     val present = Meal.entries.filter { items[it.key].orEmpty().isNotEmpty() }
-    // 식단이 늦게 와도 한 번만 — 그 뒤엔 사용자가 스크롤한 자리를 지킵니다.
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focusMeal, present.isNotEmpty()) {
+    // 식단이 늦게 와도 한 번만 — 그 뒤엔 사용자가 스크롤한 자리를 지킵니다. 타임라인에서 끼니를 누를 때마다([focusTick]) 다시.
+    // 예전엔 처음 한 번만, 그것도 첫 끼니(아침)면 움직이지 않아, 저녁에 스크롤해 둔 채로 아침을 눌러 오면 저녁에 머물렀습니다.
+    var focusedTick by remember { mutableStateOf(-1) }
+    LaunchedEffect(focusMeal, focusTick, present.isNotEmpty(), weekMode) {
         val at = present.indexOf(focusMeal)
-        if (!focused && at > 0) {
-            listState.scrollToItem(1 + (if (weekMode) 1 else 0) + at)
-            focused = true
-        }
+        if (focusedTick == focusTick || at < 0) return@LaunchedEffect
+        if (at > 0) listState.scrollToItem(1 + (if (weekMode) 1 else 0) + at)
+        else if (focusTick > 0) listState.scrollToItem(0)
+        focusedTick = focusTick
+        if (focusTick > 0) onFocused()
     }
 
     LazyColumn(state = listState, modifier = modifier, contentPadding = contentPadding) {

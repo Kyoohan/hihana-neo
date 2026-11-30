@@ -6,6 +6,8 @@ import SwiftUI
 enum Route: Hashable {
     case allPanel
     case meal(LocalDate?)
+    /// 그날 식단의 그 끼니로 — 타임라인의 급식 블록(아침 급식을 누르면 아침으로).
+    case mealAt(LocalDate, Meal)
     case board
     case classroom
     case academic
@@ -17,11 +19,18 @@ enum Route: Hashable {
     case boardPost(url: String, title: String?)
     case classroomPost(id: String)
     case web(url: String, title: String, resync: Bool)
-    case seats(SeatService)
+    /// 좌석 신청 — [session] 은 처음 고를 타임 번호(타임라인의 '면학 N타임' 블록에서 왔을 때).
+    case seats(SeatService, session: Int? = nil)
+    /// 교과교실 신청을 그 타임으로(타임라인의 교과교실 면학 블록).
+    case classroomApply(session: Int?)
+    /// 심야면학을 그 타임으로(타임라인의 심야 블록).
+    case midnightSession(Int)
     case quickApply(ApplyService)
     case history(ApplyService)
     case classroomStatus
     case midnight
+    /// 상벌점 — 학교·생활관.
+    case penalty
     case portalSearch
     /// 통합 검색 — 게시판·클래스룸·일정·알리미를 한 번에.
     case search
@@ -181,7 +190,7 @@ final class AppModel {
     var classroomSnapshot: ClassroomSnapshot? { classroomConnected ? classroomStore.visible : nil }
 
     func mealPick(now: Date) -> MealPick? {
-        MealRules.current(today: today, todayMeals: mealDays[today.iso], tomorrowMeals: mealDays[today.adding(days: 1).iso], now: now)
+        MealRules.current(today: today, todayMeals: mealDays[today.iso], tomorrowMeals: mealDays[today.adding(days: 1).iso], now: now, holidays: holidays)
     }
 
     /// 1타임 면학감독 교사.

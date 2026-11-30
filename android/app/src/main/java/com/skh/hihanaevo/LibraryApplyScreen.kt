@@ -88,7 +88,13 @@ import kotlin.math.floor
  * 신청 규칙(같은 저녁에 면학실을 잡았으면 도서관 불가 등)은 서버 문구를 그대로 보여줍니다.
  */
 @Composable
-fun LibraryApplyScreen(service: SeatService, onDismiss: () -> Unit, onChanged: () -> Unit) {
+fun LibraryApplyScreen(
+    service: SeatService,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+    /** 처음 고를 타임 번호(면학 N타임) — 타임라인에서 그 블록을 눌러 왔을 때. 없거나 맞는 타임이 없으면 첫 타임. */
+    initialSession: Int? = null,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var slots by remember { mutableStateOf<List<LibrarySlot>>(emptyList()) }
@@ -239,7 +245,7 @@ fun LibraryApplyScreen(service: SeatService, onDismiss: () -> Unit, onChanged: (
         val fit = all.filter { (it.label.contains("휴일") || it.label.contains("주말")) == weekend }
         slots = fit.ifEmpty { all }
         runCatching { refreshDevice() }
-        slotId = slots.firstOrNull()?.id
+        slotId = (slots.firstOrNull { sessionNumber(it.label) == initialSession } ?: slots.firstOrNull())?.id
         if (slotId == null) {
             error = "타임 목록을 불러오지 못했습니다"
             loading = false
@@ -794,3 +800,6 @@ object SeatFavoriteStore {
         prefs(context).edit().apply { if (area == null) remove(service.name) else putString(service.name, area) }.apply()
     }
 }
+
+/** 타임 이름의 번호 — "평일2타임 21:30~23:10"·"면학 2타임"·"심야 1타임" → 2·2·1. 없으면 null. 타임라인 블록과 신청 화면의 타임을 맞출 때. */
+internal fun sessionNumber(label: String): Int? = Regex("(\\d+)\\s*타임").find(label)?.groupValues?.get(1)?.toIntOrNull()

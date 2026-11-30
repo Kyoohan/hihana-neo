@@ -108,4 +108,27 @@ class LiveDayTest {
             Timetable.installMidnight(emptyMap())
         }
     }
+
+    @Test
+    fun sessionNumberMatchesSlots() {
+        // 타임라인 면학 블록 → 신청 화면 타임 맞추기(2026-11-29).
+        assertEquals(2, sessionNumber("면학 2타임"))
+        assertEquals(2, sessionNumber("평일2타임 21:30~23:10"))
+        assertEquals(1, sessionNumber("심야 1타임"))
+        assertEquals(null, sessionNumber("저녁시간"))
+    }
+
+    @Test
+    fun weekendHasBreakfastAndLunch() {
+        // 2026-11-29 — 주말 타임라인에 아침·점심 급식이 없던 것. 학교는 주말에도 세 끼(아침 06:50~08:30, 점심 12:00~13:30).
+        val sat = LocalDate.of(2026, 11, 28)
+        val gaps = Timetable.blocks(sat) { null }.filter { it.kind is BlockKind.GapKind }.associateBy { it.accent }
+        assertEquals(sat.atTime(6, 50) to sat.atTime(8, 30), gaps.getValue(Accent.BREAKFAST).let { it.start to it.end })
+        assertEquals(sat.atTime(12, 0) to sat.atTime(13, 30), gaps.getValue(Accent.LUNCH).let { it.start to it.end })
+        assertEquals(sat.atTime(8, 30) to sat.atTime(12, 0), gaps.getValue(Accent.IDLE).let { it.start to it.end })
+        // 실시간 현황은 그대로 12시 점심시간부터.
+        val live = LiveDay.trimMorning(Timetable.blocks(sat) { null })
+        assertEquals(sat.atTime(12, 0), live.filter { !it.isBlank }.minOf { it.start })
+        assertTrue(LiveDay.segmentAt(LiveDay.segments(live), sat.atTime(9, 0))!!.isBlank)
+    }
 }

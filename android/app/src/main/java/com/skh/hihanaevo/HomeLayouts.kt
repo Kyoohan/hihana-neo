@@ -54,15 +54,15 @@ import java.time.format.DateTimeFormatter
 
 private val hm = DateTimeFormatter.ofPattern("HH:mm")
 
-/** 끼니 시간(분, 시작 to 끝) — 시간표의 식사 블록과 같은 값. */
-private fun mealRange(meal: Meal): Pair<Int, Int> = when (meal) {
-    Meal.BREAKFAST -> Timetable.breakfast
-    Meal.LUNCH -> Timetable.lunch
+/** 끼니 시간(분, 시작 to 끝) — 시간표의 식사 블록과 같은 값. 주말·휴일은 아침·점심 시각이 달라 [date] 로 고릅니다. */
+private fun mealRange(meal: Meal, date: LocalDate = PlanStore.today()): Pair<Int, Int> = when (meal) {
+    Meal.BREAKFAST -> Timetable.breakfastOn(date)
+    Meal.LUNCH -> Timetable.lunchOn(date)
     Meal.DINNER -> Timetable.dinner
     Meal.SNACK -> Timetable.snack
 }
 
-private fun mealTime(meal: Meal): LocalTime = mealRange(meal).first.let { LocalTime.of(it / 60, it % 60) }
+private fun mealTime(meal: Meal, date: LocalDate = PlanStore.today()): LocalTime = mealRange(meal, date).first.let { LocalTime.of(it / 60, it % 60) }
 
 /** 지금 볼 끼니와 그 날 식단 — [tomorrow] 면 내일 첫 끼니. */
 internal data class MealPick(val meal: Meal, val meals: DayMeals, val date: LocalDate, val tomorrow: Boolean)
@@ -74,7 +74,7 @@ internal data class MealPick(val meal: Meal, val meals: DayMeals, val date: Loca
  */
 internal fun currentMeal(today: LocalDate, todayMeals: DayMeals?, tomorrowMeals: DayMeals?, now: LocalDateTime): MealPick? {
     fun present(d: DayMeals?) = Meal.entries.filter { d?.items?.get(it.key).orEmpty().isNotEmpty() }
-    present(todayMeals).firstOrNull { m -> mealRange(m).second.let { today.atTime(it / 60, it % 60) }.isAfter(now) }
+    present(todayMeals).firstOrNull { m -> mealRange(m, today).second.let { today.atTime(it / 60, it % 60) }.isAfter(now) }
         ?.let { return MealPick(it, todayMeals!!, today, tomorrow = false) }
     present(tomorrowMeals).firstOrNull()?.let { return MealPick(it, tomorrowMeals!!, today.plusDays(1), tomorrow = true) }
     return null
@@ -267,7 +267,7 @@ private fun MealTile(
     val meals = pick?.meals
     val items = meals?.items.orEmpty()
     val accent = Color(0xFFF08A3C)
-    val label = pick?.let { p -> (if (p.tomorrow) "내일 " else "") + "${p.meal.label} · ${mealTime(p.meal).format(hm)}" } ?: "급식"
+    val label = pick?.let { p -> (if (p.tomorrow) "내일 " else "") + "${p.meal.label} · ${mealTime(p.meal, p.date).format(hm)}" } ?: "급식"
     BentoTile(label, accent, modifier, { onClick(pick?.tomorrow == true) }) {
         val list = next?.let { items[it.key] }.orEmpty()
         if (list.isEmpty()) {
@@ -494,7 +494,8 @@ private enum class BentoSlot { CLASSROOM, BOARD, MEAL, TODAY }
 private fun bentoOrder(context: android.content.Context, now: LocalDateTime, classroom: ClassroomSnapshot?): Pair<List<BentoSlot>, List<BentoSlot>> {
     val t = now.toLocalTime()
     val minute = t.hour * 60 + t.minute
-    val mealSoon = listOf(Timetable.breakfast, Timetable.lunch, Timetable.dinner).any { (start, end) -> minute >= start - 30 && minute < end }
+    val day = now.toLocalDate()
+    val mealSoon = listOf(Timetable.breakfastOn(day), Timetable.lunchOn(day), Timetable.dinner).any { (start, end) -> minute >= start - 30 && minute < end }
     val classroomFresh = classroom != null && run {
         val read = ClassroomReadStore.readIds(context)
         classroom.posts.any { it.id !in read && !it.updated.isBefore(now.minusHours(6)) && !it.updated.isAfter(now.plusMinutes(5)) }

@@ -119,7 +119,12 @@ export default {
     if (url.pathname.startsWith("/opening/")) return opening(req, env, url);
     if (url.pathname === "/brief") return brief(req, env, ctx);
     if (url.pathname === "/menu") return menu(req, env, ctx);
-    if (url.pathname === "/notice") return notice(env);
+    if (url.pathname === "/notice") {
+      // 공지를 묻는 김에 '오늘 쓴 사람'을 익명으로 셉니다 — 응답을 늦추지 않게 뒤에서.
+      ctx.waitUntil(recordActive(req, env).catch((e) => console.error("active record failed", String(e))));
+      return notice(env);
+    }
+    if (url.pathname === "/stats") return stats(req, env);
     if (url.pathname !== "/summarize") return json({ error: "not_found" }, 404);
     if (req.method !== "POST") return json({ error: "method" }, 405);
     if (req.headers.get("x-app") !== "hihana-neo") return json({ error: "forbidden" }, 403);
@@ -411,6 +416,74 @@ async function notice(env: Env): Promise<Response> {
   const raw = await env.SUMMARIES.get(NOTICE_KEY, { cacheTtl: 60 });
   if (!raw) return new Response(null, { status: 204 });
   return new Response(raw, { headers: { "content-type": "application/json; charset=utf-8" } });
+}
+
+// MARK: - 사용자 수 (익명)
+
+/**
+ * 하루·한 달에 앱을 연 사람 수(DAU·MAU) — 2026-11-29 사용자 요청. 앱이 처음 열 때 만든 무작위 번호(UUID, 이름·학번·계정과
+ * 이어지지 않음)를 공지 요청에 실어 보내면, 그 번호를 한 번 더 뒤섞어(sha256 앞 20자) 날짜·달별 키로만 남깁니다.
+ * 날짜 키는 8일(최근 7일 보기), 달 키는 40일 뒤 KV 가 지웁니다. 붙이는 건 앱 종류(android·ios)와 버전뿐(키 metadata).
+ * 같은 날 같은 번호는 한 번만 씁니다(먼저 읽어 보고) — KV 쓰기는 사람당 하루 한 번 안팎.
+ */
+const INSTALL_ID = /^[0-9a-f-]{32,36}$/i;
+
+function kstNow(): string {
+  return new Date(Date.now() + 9 * 3_600_000).toISOString();
+}
+
+async function recordActive(req: Request, env: Env): Promise<void> {
+  const raw = req.headers.get("x-install") ?? "";
+  if (!INSTALL_ID.test(raw)) return;
+  const id = (await sha256("active:" + raw.toLowerCase())).slice(0, 20);
+  const meta = {
+    p: req.headers.get("x-platform") === "ios" ? "ios" : "android",
+    v: (req.headers.get("x-version") ?? "").replace(/[^0-9A-Za-z.\-]/g, "").slice(0, 16),
+  };
+  const now = kstNow();
+  const dayKey = `act:d:${now.slice(0, 10)}:${id}`;
+  const monthKey = `act:m:${now.slice(0, 7)}:${id}`;
+  const [day, month] = await Promise.all([env.SUMMARIES.get(dayKey), env.SUMMARIES.get(monthKey)]);
+  const writes: Promise<void>[] = [];
+  if (day === null) writes.push(env.SUMMARIES.put(dayKey, "1", { expirationTtl: 8 * 86_400, metadata: meta }));
+  if (month === null) writes.push(env.SUMMARIES.put(monthKey, "1", { expirationTtl: 40 * 86_400, metadata: meta }));
+  await Promise.all(writes);
+}
+
+interface ActiveCount { n: number; platforms: Record<string, number>; versions: Record<string, number> }
+
+async function countPrefix(env: Env, prefix: string): Promise<ActiveCount> {
+  const out: ActiveCount = { n: 0, platforms: {}, versions: {} };
+  let cursor: string | undefined;
+  do {
+    const page = await env.SUMMARIES.list<{ p?: string; v?: string }>({ prefix, cursor });
+    for (const k of page.keys) {
+      out.n++;
+      if (k.metadata?.p) out.platforms[k.metadata.p] = (out.platforms[k.metadata.p] ?? 0) + 1;
+      if (k.metadata?.v) out.versions[k.metadata.v] = (out.versions[k.metadata.v] ?? 0) + 1;
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
+}
+
+/** GET /stats → { today, days: [{date, n}] (최근 7일, 오늘 먼저), month, platforms, versions } — 개발자 메뉴가 봅니다. 숫자만. */
+async function stats(req: Request, env: Env): Promise<Response> {
+  if (req.headers.get("x-app") !== "hihana-neo") return json({ error: "forbidden" }, 403);
+  const today = kstNow().slice(0, 10);
+  const base = Date.parse(today);
+  const dates = Array.from({ length: 7 }, (_, i) => new Date(base - i * 86_400_000).toISOString().slice(0, 10));
+  const [month, ...days] = await Promise.all([
+    countPrefix(env, `act:m:${today.slice(0, 7)}:`),
+    ...dates.map((d) => countPrefix(env, `act:d:${d}:`)),
+  ]);
+  return json({
+    today: days[0].n,
+    days: dates.map((date, i) => ({ date, n: days[i].n })),
+    month: month.n,
+    platforms: month.platforms,
+    versions: month.versions,
+  });
 }
 
 // MARK: - 날씨

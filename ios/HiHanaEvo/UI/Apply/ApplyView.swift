@@ -21,6 +21,7 @@ struct ApplyView: View {
         static let classroom = Color(argb: 0xFF14A8B8)
         static let classroomStatus = Color(argb: 0xFF2E9FAE)
         static let outing = Color(argb: 0xFF34B27D)
+        static let penalty = Color(argb: 0xFFE0883A)
     }
 
     var body: some View {
@@ -64,6 +65,10 @@ struct ApplyView: View {
                     ("심야면학", "moon.zzz.fill", Tint.midnight, midnightOpen, { toggleMidnight() }),
                 ])
                 if midnightOpen { midnightCard }
+                // 상벌점 — 신청·이용 내역이 아니라 따로 한 줄(학교·생활관 누계와 기록).
+                OneUiCard(padding: EdgeInsets()) {
+                    row("상벌점", "rosette", Tint.penalty, .penalty)
+                }
             }
             .padding(.horizontal, 16)
             // 큰 제목 바로 밑에 카드가 붙던 것 — 예전 목록(List)은 제목과 첫 묶음 사이를 시스템이 띄웠는데, 카드를 직접 쌓으며 그 간격이 사라졌음.

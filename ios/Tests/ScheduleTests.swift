@@ -154,6 +154,13 @@ final class MealTests: XCTestCase {
 
     func testNoMealsAnywhere() {
         XCTAssertNil(MealRules.current(today: day, todayMeals: nil, tomorrowMeals: nil, now: day.at(minutes: 600)))
+        // 평일 공휴일은 주말처럼 점심이 13:30 까지 — 13:20 에도 아직 점심(평일이면 13:10 에 끝나 저녁으로 넘어감).
+        let weekday = LocalDate(year: 2026, month: 12, day: 2)  // 수요일
+        let lunchOnly = DayMeals(items: [.lunch: [MealItem(name: "밥", codes: [])], .dinner: [MealItem(name: "국", codes: [])]], photos: [:])
+        XCTAssertEqual(MealRules.current(today: weekday, todayMeals: lunchOnly, tomorrowMeals: nil, now: weekday.at(minutes: 13 * 60 + 20))?.meal, .dinner)
+        XCTAssertEqual(MealRules.current(today: weekday, todayMeals: lunchOnly, tomorrowMeals: nil, now: weekday.at(minutes: 13 * 60 + 20),
+                                         holidays: [weekday: "개교기념일"])?.meal, .lunch)
+        XCTAssertEqual(Meal.lunch.range(on: weekday, holidays: [weekday: "개교기념일"]).start, 12 * 60)
     }
 
     /// 받아 둔 4주치에 시험이 빠져 있어도(지난주 캐시·하루 조회 실패) 따로 받아 둔 정기고사가 붙어 D-day 가 뜹니다.
@@ -359,5 +366,29 @@ final class LiveSegmentsTests: XCTestCase {
         XCTAssertEqual(LiveSegments.segment(at: saturday.at(minutes: 30), in: sat)?.isBlank, true)
         let fri = LiveSegments.trimMorning(Schedule.blocks(for: friday, context: ctx)).filter { !$0.isBlank }
         XCTAssertEqual(fri.last?.end, saturday.at(minutes: 60), "자정 뒤 심야는 금요일 하루 끝")
+    }
+
+    /// 타임라인 면학 블록 → 신청 화면 타임 맞추기(2026-11-29).
+    func testSessionNumber() {
+        XCTAssertEqual(sessionNumber("면학 2타임"), 2)
+        XCTAssertEqual(sessionNumber("평일2타임 21:30~23:10"), 2)
+        XCTAssertEqual(sessionNumber("심야 1타임"), 1)
+        XCTAssertNil(sessionNumber("저녁시간"))
+    }
+
+    /// 2026-11-29 — 주말 타임라인에 아침·점심 급식이 없던 것. 학교는 주말에도 세 끼(아침 06:50~08:30, 점심 12:00~13:30).
+    func testWeekendHasBreakfastAndLunch() {
+        let ctx = Schedule.Context(week: week([1: Lesson(subject: "미적분Ⅱ", room: "B301")]))
+        let saturday = friday.adding(days: 1)
+        let blocks = Schedule.blocks(for: saturday, context: ctx)
+        let breakfast = blocks.first { $0.accent == .breakfast }
+        let lunch = blocks.first { $0.accent == .lunch }
+        XCTAssertEqual(breakfast?.start, saturday.at(minutes: 6 * 60 + 50))
+        XCTAssertEqual(breakfast?.end, saturday.at(minutes: 8 * 60 + 30))
+        XCTAssertEqual(lunch?.start, saturday.at(minutes: 12 * 60))
+        XCTAssertEqual(lunch?.end, saturday.at(minutes: 13 * 60 + 30))
+        let live = LiveSegments.build(LiveSegments.trimMorning(blocks))
+        XCTAssertEqual(live.filter { !$0.isBlank }.first?.start, saturday.at(minutes: 12 * 60), "실시간 현황은 12시 점심시간부터")
+        XCTAssertEqual(LiveSegments.segment(at: saturday.at(minutes: 9 * 60), in: live)?.isBlank, true)
     }
 }

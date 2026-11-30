@@ -34,6 +34,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -1392,3 +1393,42 @@ private fun GraphicsLayerScope.reveal(t: Float, t0: Float, rise: Float) {
 }
 
 private fun fadeOut(t: Float): Float = 1f - ((t - (END - FADE)) / FADE).coerceIn(0f, 1f)
+
+// ── 업데이트 로딩 (앱에서 덧붙임) ──
+
+/** 리본 되풀이 구간 — 세 갈래가 화면 안에서 날고 있는 때부터 셋 다 로고로 감싸진 때까지(오프닝 시각, 초). */
+private const val LOOP_FROM = 1.2f
+private const val LOOP_TO = 3.85f
+
+/**
+ * 업데이트를 받는 동안의 로딩 — 오프닝의 세 리본이 날아와 로고로 감싸지고, 잠깐 멈춘 뒤 거꾸로 풀려 흩어지기를 되풀이합니다
+ * (2026-11-29 사용자 제안: 로고가 풀어졌다 헤쳐졌다 하는 것으로 로딩을 대신). 오프닝과 같은 장면을 시간만 앞뒤로 돌리므로
+ * 모양·색·그리는 방법은 오프닝 그대로입니다. 시간은 그리기 단계에서만 읽어 재구성 없이 돕니다.
+ * 로고 가운데는 화면의 ([centerX], [centerY]) 비율 자리, 로고 높이는 짧은 변의 [heightRatio].
+ */
+@Composable
+internal fun EvoRibbonLoop(modifier: Modifier = Modifier, centerX: Float = 0.5f, centerY: Float = 0.3f, heightRatio: Float = 0.34f) {
+    val scene by produceState<EvoScene?>(null) { value = withContext(Dispatchers.Default) { EvoScene() } }
+    val loop = androidx.compose.animation.core.rememberInfiniteTransition(label = "evoLoop")
+    val t by loop.animateFloat(
+        LOOP_FROM, LOOP_TO,
+        androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.keyframes {
+                durationMillis = 3400
+                LOOP_FROM at 0 using LinearEasing
+                LOOP_TO at 2650 using LinearEasing
+                LOOP_TO at 3400
+            },
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "evoLoopT",
+    )
+    val place = remember { FloatArray(3) }
+    androidx.compose.foundation.Canvas(modifier) {
+        val s = scene ?: return@Canvas
+        place[0] = size.width * centerX
+        place[1] = size.height * centerY
+        place[2] = heightRatio * min(size.width, size.height) / LOGO_BOUNDS.height()
+        drawIntoCanvas { s.draw(it.nativeCanvas, t, size.width, size.height, place) }
+    }
+}

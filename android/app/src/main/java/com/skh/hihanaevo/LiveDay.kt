@@ -24,8 +24,9 @@ internal class LiveSeg(val first: Block, val last: Block, val firstPeriod: Int? 
 internal object LiveDay {
 
     /**
-     * 실시간 일정의 하루 시작(2026-11-25 사용자 요청) — 평일은 8시(등교 및 조회)부터, 아침시간은 뺍니다. 주말·휴일은 12시부터로,
-     * 12:00~13:30(1타임 전)을 점심시간으로 보여 줍니다. 그 밖에 8시 전에 시작하는 '수업 없음'은 8시부터. 위젯은 그대로.
+     * 실시간 일정의 하루 시작(2026-11-25 사용자 요청) — 평일은 8시(등교 및 조회)부터, 아침시간은 뺍니다. 주말·휴일은 12시
+     * 점심시간(12:00~13:30, 시간표에 그대로 있음)부터 — 그 전의 아침시간·'수업 없음'은 빈 화면. 그 밖에 8시 전에 시작하는
+     * '수업 없음'은 8시부터. 위젯은 그대로.
      */
     fun trimMorning(blocks: List<Block>): List<Block> = dropCarry(blocks).flatMap { b ->
         val kind = b.kind as? BlockKind.GapKind ?: return@flatMap listOf(b)
@@ -33,7 +34,10 @@ internal object LiveDay {
         val noon = b.start.toLocalDate().atTime(12, 0)
         when {
             kind.gap.accent == Accent.BREAKFAST -> listOf(Block(BlockKind.BlankKind, b.start, b.end))
-            // 주말·휴일 1타임(13:30) 전 '수업 없음' → 12시까지 빈 화면, 12:00~13:30 점심시간.
+            // 주말·휴일 점심시간(12시) 전의 '수업 없음' → 빈 화면.
+            kind.gap.accent == Accent.IDLE && Timetable.isRestDay(b.start.toLocalDate()) && !b.end.isAfter(noon) ->
+                listOf(Block(BlockKind.BlankKind, b.start, b.end))
+            // (예전 시간표) 주말·휴일 1타임(13:30) 전까지 통째인 '수업 없음' → 12시까지 빈 화면, 12:00~13:30 점심시간.
             kind.gap.accent == Accent.IDLE && b.end == b.start.toLocalDate().atTime(13, 30) && b.start.isBefore(noon) ->
                 listOf(
                     Block(BlockKind.BlankKind, b.start, noon),

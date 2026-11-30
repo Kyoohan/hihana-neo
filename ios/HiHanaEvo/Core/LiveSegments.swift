@@ -119,9 +119,12 @@ enum LiveSegments {
             let eight = b.start.localDate.at(minutes: dayStartMinutes)
             if g.accent == .breakfast {
                 out.append(Block(kind: .blank, start: b.start, end: b.end))
+            } else if g.accent == .idle, b.end == b.start.localDate.at(minutes: restDayStartMinutes) {
+                // 주말·휴일 점심시간(12시) 앞의 '수업 없음' → 빈 화면(하루는 점심시간부터). 평일 '수업 없음'은 12시에 끝나지 않습니다.
+                out.append(Block(kind: .blank, start: b.start, end: b.end))
             } else if g.accent == .idle, b.end == b.start.localDate.at(minutes: restDayFirstSessionMinutes),
                       b.start < b.start.localDate.at(minutes: restDayStartMinutes) {
-                // 주말·휴일 1타임 전 '수업 없음' → 12시까지 빈 화면, 12:00~13:30 점심시간.
+                // (예전 시간표) 주말·휴일 1타임 전까지 통째인 '수업 없음' → 12시까지 빈 화면, 12:00~13:30 점심시간.
                 let noon = b.start.localDate.at(minutes: restDayStartMinutes)
                 var lunch = g; lunch.label = "점심시간"; lunch.fallbackTitle = "점심시간"; lunch.accent = .lunch
                 out.append(Block(kind: .blank, start: b.start, end: noon))

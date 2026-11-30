@@ -16,6 +16,17 @@ enum RemoteNoticeStore {
     private static let endpoint = URL(string: "https://hihana-summary.kyoohan0711ultra.workers.dev/notice")!
     private static let checkedKey = "remote_notice.checked"
     private static let seenKey = "remote_notice.seen"
+    private static let installKey = "remote_notice.install_id"
+
+    /// 익명 앱 번호 — 처음 부를 때 무작위 UUID 를 만들어 이 기기에만 저장합니다. 이름·학번·계정과 이어지지 않고, 앱을 지우면 사라져
+    /// 다시 깔면 새 번호입니다. 서버는 이걸 한 번 더 뒤섞어 '오늘·이번 달에 쓴 사람 수'만 셉니다(안드로이드 RemoteNotice.kt 와 같음).
+    private static func installID() -> String {
+        let d = SharedContainer.defaults
+        if let id = d.string(forKey: installKey) { return id }
+        let id = UUID().uuidString.lowercased()
+        d.set(id, forKey: installKey)
+        return id
+    }
     /// 복귀할 때마다 묻지 않게 — 공지는 몇 분 늦어도 됩니다.
     private static let interval: TimeInterval = 15 * 60
     private static let keepSeen = 20
@@ -29,6 +40,10 @@ enum RemoteNoticeStore {
         var req = URLRequest(url: endpoint)
         req.timeoutInterval = 8
         req.setValue("hihana-neo", forHTTPHeaderField: "x-app")
+        // 사용자 수(익명) — 공지를 묻는 김에 무작위 앱 번호·앱 종류·버전을 함께 보냅니다(서버가 하루 한 번만 셈, 개인정보 보호 화면에 안내).
+        req.setValue(installID(), forHTTPHeaderField: "x-install")
+        req.setValue("ios", forHTTPHeaderField: "x-platform")
+        req.setValue(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "", forHTTPHeaderField: "x-version")
         guard let (data, resp) = try? await URLSession.shared.data(for: req), let code = (resp as? HTTPURLResponse)?.statusCode,
               code == 200 || code == 204 else { return nil }
         d.set(now.timeIntervalSince1970, forKey: checkedKey)

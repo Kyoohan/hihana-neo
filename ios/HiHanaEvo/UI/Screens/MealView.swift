@@ -6,6 +6,8 @@ struct MealView: View {
     @Environment(\.palette) private var palette
     @Environment(\.onPage) private var onPage
     @Binding var selected: LocalDate
+    /// 열 때 이 끼니로 — 타임라인에서 누른 끼니. 없으면 오늘의 지금 끼니(홈 칸이 보여 주던 것).
+    var focusMeal: Meal? = nil
     @State private var focused = false
     @State private var gridWidth: CGFloat = 0
 
@@ -15,7 +17,7 @@ struct MealView: View {
         let meals = model.mealDays[day.iso]
         let present = meals?.presentMeals ?? []
         // 오늘을 보고 있으면 지금(다음) 끼니로 먼저 내려갑니다.
-        let focus = selected != today ? nil : model.mealPick(now: model.now).flatMap { $0.tomorrow ? nil : $0.meal }
+        let focus = focusMeal ?? (selected != today ? nil : model.mealPick(now: model.now).flatMap { $0.tomorrow ? nil : $0.meal })
         ScrollViewReader { proxy in
             SheetScroll(maxWidth: 1180) {
                 Color.clear.frame(height: 0).onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }

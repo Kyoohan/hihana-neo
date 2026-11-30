@@ -21,13 +21,24 @@ enum Meal: String, CaseIterable, Codable {
 
     var index: Int { Meal.allCases.firstIndex(of: self)! + 1 }
 
-    /// 끼니 시간(자정 기준 분, 시작 · 끝).
+    /// 끼니 시간(자정 기준 분, 시작 · 끝) — 평일 기준.
     var range: (start: Int, end: Int) {
         switch self {
         case .breakfast: Schedule.breakfast
         case .lunch: Schedule.lunch
         case .dinner: Schedule.dinner
         case .snack: Schedule.snack
+        }
+    }
+
+    /// 그날의 끼니 시간 — 토·일과 학사일정의 공휴일([holidays], 평일 빨간날)은 아침·점심 시각이 다릅니다
+    /// (Schedule.weekendBreakfast·weekendLunch). 휴일 판단은 하루 일과(Schedule.Context.isRestDay)와 같습니다.
+    func range(on date: LocalDate, holidays: [LocalDate: String] = [:]) -> (start: Int, end: Int) {
+        guard date.weekday >= 6 || holidays[date] != nil else { return range }
+        switch self {
+        case .breakfast: return Schedule.weekendBreakfast
+        case .lunch: return Schedule.weekendLunch
+        default: return range
         }
     }
 }
@@ -53,9 +64,9 @@ struct MealPick: Equatable {
 
 enum MealRules {
     /// 오늘 식단 중 아직 끝나지 않은 첫 끼니(저녁이 끝나면 간식), 오늘 것이 다 끝났으면 내일 첫 끼니(보통 아침).
-    static func current(today: LocalDate, todayMeals: DayMeals?, tomorrowMeals: DayMeals?, now: Date) -> MealPick? {
+    static func current(today: LocalDate, todayMeals: DayMeals?, tomorrowMeals: DayMeals?, now: Date, holidays: [LocalDate: String] = [:]) -> MealPick? {
         if let todayMeals {
-            for meal in todayMeals.presentMeals where today.at(minutes: meal.range.end) > now {
+            for meal in todayMeals.presentMeals where today.at(minutes: meal.range(on: today, holidays: holidays).end) > now {
                 return MealPick(meal: meal, meals: todayMeals, date: today, tomorrow: false)
             }
         }

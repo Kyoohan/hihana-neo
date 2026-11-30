@@ -268,7 +268,7 @@ private fun loadErrorText(e: Exception): String = when (e) {
 // MARK: - 공용 화면 조각
 
 @Composable
-private fun HistoryChipRow(chips: @Composable () -> Unit) {
+internal fun HistoryChipRow(chips: @Composable () -> Unit) {
     Row(
         Modifier
             .horizontalScroll(rememberScrollState())
@@ -278,7 +278,7 @@ private fun HistoryChipRow(chips: @Composable () -> Unit) {
 }
 
 @Composable
-private fun HistoryStatus(loading: Boolean, error: String?, empty: Boolean, emptyText: String) {
+internal fun HistoryStatus(loading: Boolean, error: String?, empty: Boolean, emptyText: String) {
     when {
         error != null -> OneUiCard(Modifier.padding(horizontal = OneUi.PagePadding).fillMaxWidth()) {
             Text("불러오지 못했습니다", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -312,7 +312,7 @@ private fun MoreButton(loading: Boolean, remaining: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun OpenInPortalButton(onClick: () -> Unit) {
+internal fun OpenInPortalButton(onClick: () -> Unit) {
     OneUiActionButton(onClick = onClick) {
         Icon(painterResource(R.drawable.ic_open_in_new), contentDescription = "포털에서 열기")
     }

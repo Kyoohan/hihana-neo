@@ -117,7 +117,8 @@ enum AppTab: String, Hashable, CaseIterable {
         switch (self, r) {
         case (.board, .boardPost), (.academic, .boardPost), (.academic, .classroomPost), (.classroom, .classroomPost), (.alim, .web): return true
         case (.settings, .settings(.some)), (.settings, .about), (.settings, .changelog), (.settings, .privacy), (.settings, .licenses), (.settings, .legal): return true
-        case (.apply, .history), (.apply, .seats), (.apply, .quickApply), (.apply, .classroomStatus), (.apply, .midnight): return true
+        case (.apply, .history), (.apply, .seats), (.apply, .quickApply), (.apply, .classroomStatus), (.apply, .midnight),
+             (.apply, .classroomApply), (.apply, .midnightSession): return true
         default: return false
         }
     }
@@ -132,7 +133,7 @@ enum AppTab: String, Hashable, CaseIterable {
         case .academic: .academic
         case .timetable: .timetable
         case .classroom, .classroomSearch: .classroom
-        case .apply, .history, .seats, .quickApply, .classroomStatus, .midnight: .apply
+        case .apply, .history, .seats, .quickApply, .classroomStatus, .midnight, .classroomApply, .midnightSession: .apply
         case .alim: .alim
         case .weather(nil): .weather
         case .search: .search

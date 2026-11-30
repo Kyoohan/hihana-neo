@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 상벌점: 리본 달린 메달 — 가는 둥근 외곽선(One UI 아이콘 결), 직접 그림. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M12,3.2a5.6,5.6 0,1 1,0 11.2a5.6,5.6 0,1 1,0 -11.2z" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M8.6,13.3L7.4,20.6L12,18.4L16.6,20.6L15.4,13.3" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M12,6.4L12.9,8.3L14.9,8.5L13.4,9.8L13.8,11.8L12,10.8L10.2,11.8L10.6,9.8L9.1,8.5L11.1,8.3Z" />
+</vector>

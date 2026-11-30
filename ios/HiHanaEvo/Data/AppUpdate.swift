@@ -33,6 +33,8 @@ final class AppUpdater {
     private(set) var available: AppUpdate?
     private(set) var checking = false
     private(set) var lastError: String?
+    /// 확인은 됐는데 새 버전이 없을 때 — 정보 화면이 '최신 버전이 설치되어 있습니다'를 보여 줍니다(안드로이드 UpdateState.UpToDate).
+    private(set) var upToDate = false
 
     static var installedVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 
@@ -44,12 +46,14 @@ final class AppUpdater {
         defer { checking = false }
         guard let json = await Self.fetch(Self.listURL) else {
             lastError = "업데이트를 확인하지 못했습니다"
+            upToDate = false
             return
         }
         lastError = nil
         d.set(now, forKey: Self.checkedKey)
         let releases = (json as? [[String: Any]]) ?? ((json as? [String: Any]).map { [$0] } ?? [])
         available = Self.best(releases, installed: Self.installedVersion)
+        upToDate = available == nil
     }
 
     private static func fetch(_ url: URL) async -> Any? {

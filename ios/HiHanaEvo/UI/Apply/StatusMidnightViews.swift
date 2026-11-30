@@ -24,7 +24,7 @@ struct ClassroomStatusView: View {
         let selected = times.first { $0.id == time }
         List {
             Section {
-                Picker("타임", selection: $time) { ForEach(times, id: \.id) { Text($0.label).tag(Optional($0.id)) } }.materialRow()
+                SlotSegments(choices: times.map { SlotChoice(id: $0.id, label: $0.label) }, selection: $time).materialRow()
                 if !buildings.isEmpty {
                     Picker("건물", selection: $building) {
                         Text("전체").tag(String?.none)
@@ -105,7 +105,7 @@ struct ClassroomStatusView: View {
 struct MidnightView: View {
     @SharedModel private var model
     @State private var loggedIn = MidnightSession.isLoggedIn
-    @State private var session = 1
+    @State private var session: Int
     @State private var floor: Int?
     @State private var data: MidnightDashboard?
     @State private var loading = false
@@ -114,6 +114,9 @@ struct MidnightView: View {
     @State private var notice: String?
     @State private var reload = 0
     @Environment(\.openURL) private var openURL
+
+    /// [initialSession] — 처음 볼 타임(타임라인의 '심야 2타임' 블록에서 왔으면 2).
+    init(initialSession: Int = 1) { _session = State(initialValue: initialSession) }
 
     var body: some View {
         Group {

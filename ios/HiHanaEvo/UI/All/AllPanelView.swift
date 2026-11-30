@@ -20,6 +20,7 @@ struct QuickLink: Identifiable {
         QuickLink(key: "study_history", label: "면학실 내역", symbol: "chart.line.uptrend.xyaxis", color: Color(argb: 0xFF6F8BE8), route: .history(.studyRoom)),
         QuickLink(key: "outing_history", label: "외출 내역", symbol: "house.fill", color: Color(argb: 0xFF4FAE85), route: .history(.outing)),
         QuickLink(key: "classroom_status", label: "교실별 현황", symbol: "square.grid.3x3.fill", color: Color(argb: 0xFF2E9FAE), route: .classroomStatus),
+        QuickLink(key: "penalty", label: "상벌점", symbol: "rosette", color: Color(argb: 0xFFE0883A), route: .penalty),
     ]
 }
 

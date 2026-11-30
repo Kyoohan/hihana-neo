@@ -4,6 +4,8 @@ import SwiftUI
 /// 결과는 서버 문구가 아니라 새로 받은 좌석표로 판정합니다(오픈 직후엔 응답이 늦거나 비어도 실제로 잡히는 일이 있어서).
 struct SeatsView: View {
     let service: SeatService
+    /// 처음 고를 타임 번호(면학 N타임) — 타임라인에서 그 블록을 눌러 왔을 때. 없거나 맞는 타임이 없으면 첫 타임.
+    var initialSession: Int? = nil
     @SharedModel private var model
     @State private var slots: [LibrarySlot] = []
     @State private var slotId: String?
@@ -51,7 +53,7 @@ struct SeatsView: View {
             let fit = all.filter { isRestSlot($0) == weekend }
             slots = fit.isEmpty ? all : fit
             await refreshDevice()
-            slotId = slots.first?.id
+            slotId = (slots.first { sessionNumber($0.label) == initialSession } ?? slots.first)?.id
             if slotId == nil { error = "타임 목록을 불러오지 못했습니다"; loading = false }
         }
         .onChange(of: slotId) { _, id in
@@ -113,11 +115,8 @@ struct SeatsView: View {
                 }
             }
             Divider()
-            Picker("타임", selection: $slotId) {
-                ForEach(slots) { Text($0.label).tag(Optional($0.id)) }
-            }
-            .pickerStyle(.menu)
-            .disabled(slots.isEmpty)
+            SlotSegments(choices: slots.map { SlotChoice(id: $0.id, label: $0.label) }, selection: $slotId)
+                .disabled(slots.isEmpty)
             // 신청 기기 — 포털은 마지막으로 등록한 기기에서만 신청을 받습니다.
             HStack {
                 Text(deviceRegistered == true ? "신청 기기: 이 기기로 등록됨" : deviceRegistered == false ? "신청 기기: 다른 기기로 등록되어 있음" : "신청 기기: 확인 중")

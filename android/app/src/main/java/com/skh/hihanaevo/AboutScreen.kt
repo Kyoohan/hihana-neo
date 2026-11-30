@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -348,6 +350,70 @@ internal fun UpdaterWindow(state: UpdateState.Downloading, onHide: () -> Unit) {
                 Text(
                     "다 받으면 설치 화면이 열려요. 뒤로 가기로 이 창을 닫아도 계속 받습니다.",
                     style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.55f), textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 업데이트 창(새 안, 2026-11-29) — 유리 카드 없이 전체 화면. 위쪽에서 오프닝의 리본이 로고로 감싸졌다 풀렸다를 되풀이해 '받는 중'을
+ * 대신하고([EvoRibbonLoop]), 아래에 진행률과 이번 버전의 새로운 점을 둬 기다리는 동안 읽게 합니다. 뒤로 가기로 숨겨도 받기는 계속.
+ * 지금은 개발자 탭의 '업데이트 화면 보기'에서만 — 예전 창([UpdaterWindow])과 비교해 고르기 전까지.
+ */
+@Composable
+internal fun UpdaterWindowEvo(state: UpdateState.Downloading, onHide: () -> Unit) {
+    Dialog(onDismissRequest = onHide, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        (androidx.compose.ui.platform.LocalView.current.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
+        val notes = remember(state.info) {
+            state.info.notes.lines().map { it.trim() }.filter { it.startsWith("- ") }.map { it.removePrefix("- ").trim() }
+                .ifEmpty { CHANGELOG.firstOrNull { it.version == state.info.versionName }?.items.orEmpty() }
+                .take(8)
+        }
+        val shown by androidx.compose.animation.core.animateFloatAsState(
+            state.progress.coerceIn(0f, 1f), androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 120f), label = "evoUpdateProgress",
+        )
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF090A1C), Color(0xFF11102B), Color(0xFF0A0A18)))),
+        ) {
+            // 로고 자리: 화면 위쪽 1/4 — 리본은 날아다니며 이 칸 밖으로도 나갑니다(잘리지 않게 전체 화면에 그림).
+            EvoRibbonLoop(Modifier.fillMaxSize(), centerY = 0.24f, heightRatio = 0.3f)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 32.dp)
+                    .padding(top = maxHeight * 0.44f, bottom = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("업데이트 받는 중", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "HiHana Evo ${state.info.versionName}" + if (state.progress >= 0f) " · ${(state.progress * 100).toInt()}%" else " · 준비하는 중",
+                    style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f),
+                )
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.widthIn(max = 280.dp).fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))) {
+                    if (state.progress >= 0f) Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
+                }
+                if (notes.isNotEmpty()) {
+                    Spacer(Modifier.height(28.dp))
+                    Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        Text("새로운 점", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.55f))
+                        Spacer(Modifier.height(8.dp))
+                        notes.forEach { line ->
+                            Row(Modifier.padding(vertical = 3.dp)) {
+                                Text("·", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.5f), modifier = Modifier.width(14.dp))
+                                Text(line, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.88f))
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f, fill = notes.isEmpty()))
+                Text(
+                    "다 받으면 설치 화면이 열려요 · 뒤로 가기로 숨겨도 계속 받아요",
+                    style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.45f), textAlign = TextAlign.Center,
                 )
             }
         }

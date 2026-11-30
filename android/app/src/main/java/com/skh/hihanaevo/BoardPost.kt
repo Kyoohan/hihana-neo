@@ -353,6 +353,12 @@ object PostSummarizer {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** 이 기기에 저장한 요약을 모두 비웁니다(개발자 메뉴) — 다음에 글을 열거나 목록을 채울 때 서버에서 새로 받습니다. */
+    fun clearLocal(context: Context) = synchronized(this) {
+        prefs(context).edit().clear().apply()
+        lines.clear()
+    }
+
     fun cached(context: Context, key: String): PostSummary? =
         prefs(context).getString("s_$key", null)?.let(::decode)?.takeIf { it.ai || it.points.isNotEmpty() }
 

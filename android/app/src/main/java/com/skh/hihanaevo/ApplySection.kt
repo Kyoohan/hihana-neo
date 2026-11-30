@@ -181,6 +181,11 @@ internal fun ApplyHistorySection(
 
     // 심야면학 — 신청 화면, 내역(오늘 1·2타임 신청 + 불참)은 아래 '내역'에 펼쳐 보입니다.
     var showingMidnight by remember { mutableStateOf(false) }
+    var showingPenalty by remember { mutableStateOf(false) }
+    if (showingPenalty) PenaltyScreen(
+        onDismiss = { showingPenalty = false },
+        onOpenPortal = { board -> showingPenalty = false; onOpenWeb("$PORTAL_BASE${board.page}", "${board.label} 상벌점") },
+    )
     if (showingMidnight) MidnightStudyScreen(onDismiss = { showingMidnight = false; MidnightSchedule.ensureInstalled(context) })
     var midnightHistory by remember { mutableStateOf<MidnightHistoryState>(MidnightHistoryState.Idle) }
     // 아래 '내역'에서 펼쳐 둔 것 — 교과교실·심야면학은 화면을 따로 띄우지 않고 칩 아래 카드로(예전 카드 안 목록과 같은 내용).
@@ -267,6 +272,10 @@ internal fun ApplyHistorySection(
                 }
             }
         }
+        // 상벌점 — 신청·이용 내역이 아니라 따로 한 줄(학교·생활관 누계와 기록).
+        OneUiCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+            ApplyRow("상벌점", painterResource(R.drawable.ic_merit), ApplyColors.PENALTY) { showingPenalty = true }
+        }
     }
 }
 
@@ -278,6 +287,7 @@ private object ApplyColors {
     val CLASSROOM = Color(0xFF14A8B8)
     val CLASSROOM_STATUS = Color(0xFF2E9FAE)
     val OUTING = Color(0xFF34B27D)
+    val PENALTY = Color(0xFFE0883A)
 }
 
 @Composable

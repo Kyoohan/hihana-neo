@@ -509,6 +509,14 @@ object Timetable {
     val snack: Pair<Int, Int> = (21 * 60 + 0) to (21 * 60 + 30)
     /** 기상(06:50) 직후의 아침 식사 시간 — 평일 등교 시각 전까지만 열립니다 */
     val breakfast: Pair<Int, Int> = (6 * 60 + 50) to (8 * 60)
+    /** 주말·휴일 아침·점심 — 평일보다 길고 늦습니다(2026-11-29 사용자 확인: 아침 06:50~08:30, 점심 12:00~13:30). 저녁·간식은 평일과 같음. */
+    val weekendBreakfast: Pair<Int, Int> = (6 * 60 + 50) to (8 * 60 + 30)
+    val weekendLunch: Pair<Int, Int> = (12 * 60) to (13 * 60 + 30)
+
+    /** 그날의 아침·점심 시각 — 주말·휴일([isRestDay])이면 주말 시각. */
+    fun breakfastOn(date: LocalDate): Pair<Int, Int> = if (isRestDay(date)) weekendBreakfast else breakfast
+    fun lunchOn(date: LocalDate): Pair<Int, Int> = if (isRestDay(date)) weekendLunch else lunch
+
     /** 등교 및 조회 — 아침시간 종료 후 쉬는 시간 전까지 */
     val morningAssemblyEnd: Int = 8 * 60 + 10
     /** 면학 종료 후 이 시각 전까지는 위젯에 아무것도 띄우지 않습니다 */
@@ -729,11 +737,22 @@ object Timetable {
             if (weekendWake > 0) {
                 result += Block(BlockKind.BlankKind, at(0), at(weekendWake))
             }
-            val restLabel = holidayName(date)?.let { "$it · 수업 없음" } ?: "주말 · 수업 없음"
-            result += gapBlock(
-                Gap(restLabel, "수업 없음", "1타임까지", nextStudy(Sessions.weekend1, PlanSlot.weekend1), Accent.IDLE),
-                weekendWake, Sessions.weekend1.start,
-            )
+            // 기상 → 아침시간(~08:30) → 수업 없음 → 점심시간(12:00~13:30) → 1타임. 예전엔 기상부터 1타임까지가 통째로
+            // '수업 없음'이라 주말 타임라인에 아침·점심 급식이 없었습니다(학교는 주말에도 세 끼 — NEIS 급식으로 확인).
+            val next1 = nextStudy(Sessions.weekend1, PlanSlot.weekend1)
+            var cursor = weekendWake
+            if (weekendBreakfast.second > cursor) {
+                result += gapBlock(Gap("아침시간", "아침시간", "1타임까지", next1, Accent.BREAKFAST), cursor, weekendBreakfast.second)
+                cursor = weekendBreakfast.second
+            }
+            val lunchStart = maxOf(cursor, weekendLunch.first)
+            if (lunchStart > cursor) {
+                val restLabel = holidayName(date)?.let { "$it · 수업 없음" } ?: "주말 · 수업 없음"
+                result += gapBlock(Gap(restLabel, "수업 없음", "1타임까지", next1, Accent.IDLE), cursor, lunchStart)
+            }
+            if (Sessions.weekend1.start > lunchStart) {
+                result += gapBlock(Gap("점심시간", "점심시간", "1타임까지", next1, Accent.LUNCH), lunchStart, Sessions.weekend1.start)
+            }
             result += studyBlock(Sessions.weekend1, PlanSlot.weekend1)
 
             result += gapBlock(

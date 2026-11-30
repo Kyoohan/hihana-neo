@@ -340,7 +340,7 @@ struct TimeAxisView: View {
                 let menu = model.mealDays[date.iso]?.items[meal] ?? MealCache.load(date)?.items[meal] ?? []
                 let names = menu.prefix(3).map(\.name).joined(separator: " · ")
                 left.append(AxisEntry(start: b.start, end: b.end, title: meal == .snack ? "간식" : "\(meal.label) 급식", meta: names.isEmpty ? nil : names, source: "급식", color: b.accent.color) {
-                    model.nav.open(.meal(date))
+                    model.nav.open(.mealAt(date, meal))
                 })
             } else {
                 // '수업 중'은 지금 하는 수업에만 맞는 말 — 축엔 다른 날·시각도 있어 교시와 과목만.
@@ -349,7 +349,18 @@ struct TimeAxisView: View {
                 let action: (() -> Void)?
                 switch b.kind {
                 case .lesson: action = { model.nav.open(.timetable) }
-                case .study: action = { model.nav.open(.apply) }
+                // 면학은 그 장소·타임의 신청 화면으로(2026-11-29 사용자 요청: '면학 2타임 도서관' → 도서관 좌석 신청의 2타임). 신청 화면은
+                // 오늘 타임만 다루므로 오늘 블록일 때만 그 타임을 미리 고릅니다(심야면학은 그대로). 생활관·방과후 등은 예전처럼 신청·내역.
+                case .study(let session, let place):
+                    let number = sessionNumber(session.name)
+                    let pick = date == model.today ? number : nil
+                    switch place {
+                    case .library: action = { model.nav.open(.seats(.library, session: pick)) }
+                    case .studyRoom: action = { model.nav.open(.seats(.studyRoom, session: pick)) }
+                    case .classroom: action = { model.nav.open(.classroomApply(session: pick)) }
+                    case .midnight: action = { model.nav.open(.midnightSession(number ?? 1)) }
+                    default: action = { model.nav.open(.apply) }
+                    }
                 case .outing: action = { model.nav.open(.history(.outing)) }
                 default: action = nil
                 }
