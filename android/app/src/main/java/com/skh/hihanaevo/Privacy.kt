@@ -107,7 +107,7 @@ private class PrivacyHost(val name: String, val use: String, val sends: String, 
 private val PRIVACY_HOSTS = listOf(
     PrivacyHost("하나고 학사시스템", "로그인 · 시간표 · 신청 · 게시판 · 상벌점", "아이디·비밀번호 · 본인확인번호\nHTTPS", PvBlue),
     PrivacyHost("심야면학 사이트", "심야면학 로그인 · 신청", "이름·비밀번호\nHTTPS", PvViolet),
-    PrivacyHost("AI 요약 서버", "Cloudflare · 게시판 글 요약 · 데일리 브리핑 · 급식 특식 · 날씨 · 사용자 수", "글 제목·본문\n과목·일정 제목\n급식 메뉴 이름\n익명 앱 번호", PvPink),
+    PrivacyHost("AI 요약 서버", "Cloudflare · 게시판 글 요약 · 데일리 브리핑 · 급식 특식 · 날씨 · 사용자 수 · 의견 보내기", "글 제목·본문\n과목·일정 제목\n급식 메뉴 이름\n익명 앱 번호\n보낸 의견", PvPink),
     PrivacyHost("나이스 교육정보", "급식 칼로리·영양·원산지", "학교 코드·날짜", PvOrange),
     PrivacyHost("하나고 홈페이지", "급식 메뉴", "날짜", PvYellow),
     PrivacyHost("GitHub", "업데이트 확인·다운로드", "보내는 정보 없음", PvGreen),
@@ -769,7 +769,7 @@ private fun FlowSection() {
                 }
             }
         }
-        Fine("AI 요약 서버(Cloudflare)에는 게시판 글, 데일리 브리핑에 쓸 과목·일정 제목, 급식 메뉴 이름, 사용자 수를 세는 익명 앱 번호만 갑니다. 날씨도 이 서버에서 받으며, 학교(하나고)와 서울 중 어느 곳의 날씨인지만 알립니다. 계정 정보를 다른 곳으로 보내는 코드는 앱 어디에도 없으며, 앱의 전체 코드가 GitHub에 공개되어 있습니다.")
+        Fine("AI 요약 서버(Cloudflare)에는 게시판 글, 데일리 브리핑에 쓸 과목·일정 제목, 급식 메뉴 이름, 사용자 수를 세는 익명 앱 번호만 갑니다. '의견 보내기'를 누르면 적은 글과, 고른 경우 기기 정보·앱 기록이 갑니다. 날씨도 이 서버에서 받으며, 학교(하나고)와 서울 중 어느 곳의 날씨인지만 알립니다. 계정 정보를 다른 곳으로 보내는 코드는 앱 어디에도 없으며, 앱의 전체 코드가 GitHub에 공개되어 있습니다.")
     }
 }
 
@@ -851,7 +851,7 @@ private val PROMISES = listOf(
     Promise("비밀번호를 볼 수 없습니다", "비밀번호는 학사시스템에만 곧장 갑니다. 개발자에게 전달될 길이 없습니다.", PvViolet, R.drawable.ic_tour_eye_off),
     Promise("요약 서버엔 꼭 필요한 글만", "AI 요약 서버(Cloudflare)는 게시판 글의 제목·본문·이미지 주소, 데일리 브리핑에 쓸 과목·일정 제목, 급식 메뉴 이름만 받습니다. 요약을 끄면 게시판 글도 보내지 않습니다. 날씨는 학교와 서울 중 어느 곳인지만 알리고 받습니다.", PvPink, R.drawable.ic_pv_cloud),
     Promise("원격 조작 기능 없음", "서버에서 명령이나 코드를 받아 실행하지 않습니다. 앱이 하는 일을 바꾸려면 새 버전을 내야 합니다.", PvBlue, R.drawable.ic_tour_swap),
-    Promise("사용자 수만 셉니다", "광고·사용 분석·오류 수집 도구는 넣지 않았습니다. 하루 한 번, 이름·계정과 이어지지 않는 무작위 앱 번호로 '오늘 쓴 사람이 몇 명인지'만 셉니다. 무엇을 봤는지는 어디로도 가지 않습니다.", PvOrange, R.drawable.ic_query_stats),
+    Promise("사용자 수만 셉니다", "광고·사용 분석·오류 수집 도구는 넣지 않았습니다. 하루 한 번, 이름·계정과 이어지지 않는 무작위 앱 번호로 '오늘 쓴 사람이 몇 명인지'만 셉니다. 무엇을 봤는지는 어디로도 가지 않습니다. 앱 기록은 '의견 보내기'를 직접 누를 때만, 보낼 내용을 보여 준 뒤 보냅니다.", PvOrange, R.drawable.ic_query_stats),
 )
 
 @Composable
@@ -925,6 +925,7 @@ private fun EraseSection() {
                 "계정 연결 해제" to "설정 → 계정·학년 → 학사시스템 연동에서 연결 해제를 누르면 바로 지워집니다.",
                 "앱 삭제" to "이 기기에 저장된 모든 정보가 함께 지워집니다. 백업에도 계정은 남지 않습니다.",
                 "AI 요약 서버 기록" to "요약은 게시판 글 내용만 담고 180일 뒤 지워집니다. IP 주소는 요청 횟수 제한을 위해 1시간만 셉니다.",
+                "보낸 의견" to "글·연락처·기기 정보·앱 기록은 90일 뒤 지워지고 만든 사람만 읽습니다. 아이디·학번·이메일은 보내기 전에 가립니다. IP 주소는 횟수 제한을 위해 1시간만 셉니다.",
                 "사용자 수 기록" to "무작위 앱 번호를 한 번 더 뒤섞어(해시) 날짜·달별로만 남기고, 날짜 기록은 3일, 달 기록은 40일 뒤 지워집니다. 앱 종류(안드로이드·iOS)와 버전 말고는 아무것도 붙이지 않습니다.",
             ).forEachIndexed { i, (title, body) ->
                 if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)))

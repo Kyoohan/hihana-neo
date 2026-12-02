@@ -86,6 +86,16 @@ object AppUpdater {
         PlanStore.cachedJson(context, CACHE_NAME)?.let { decode(it.value) }
             ?.takeIf { isMajorUpgrade(it.versionName, BuildConfig.VERSION_NAME) }
 
+    /**
+     * (2026-12-02) 공지의 '업데이트' 버튼용 — 마지막 확인에서 받은 최신 릴리스를, 설치된 것보다 새것이든 아니든 그대로 돌려줍니다
+     * (캐시엔 늘 받은 최신 하나가 들어 있음). 확인한 적이 없거나 받은 게 없으면(실패·한도 초과 때도 "{}" 가 적힘) null.
+     */
+    suspend fun lastRelease(context: Context): UpdateInfo? =
+        PlanStore.cachedJson(context, CACHE_NAME)?.let { decode(it.value) }
+
+    /** (2026-12-02) 정보 화면의 '업데이트 확인'(수동)과 같은 기준으로 설치할 만한지 — 작은 버전도. */
+    fun isWorthManualInstall(info: UpdateInfo): Boolean = isNewer(info.versionName, BuildConfig.VERSION_NAME)
+
     /** 첫 번째 숫자(큰 버전)가 올랐는지 — 7.2 → 8.0 은 true, 7.1 → 7.2 는 false. */
     fun isMajorUpgrade(remote: String, installed: String): Boolean {
         val a = remote.split('.').firstOrNull()?.filter(Char::isDigit)?.toIntOrNull() ?: 0

@@ -2,8 +2,10 @@ package com.skh.hihanaevo
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -15,7 +17,13 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val Context.planDataStore: DataStore<Preferences> by preferencesDataStore(name = "study_plan")
+// 파일이 깨지면(저장 중 전원 꺼짐 등) 읽기가 CorruptionException 을 던지고, MainActivity.onCreate 가 테마·강조색을
+// runBlocking 으로 읽으므로 데이터를 지우기 전까지 켤 때마다 꺼졌습니다. 깨진 파일은 빈 설정으로 바꿔 기본값으로 켜지게 합니다
+// — 면학 위치·위젯 설정은 잃지만 앱이 안 켜지는 것보다 낫습니다. (2026-12-02 점검)
+private val Context.planDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "study_plan",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /**
  * 면학 위치 저장소 (자정 자동 초기화).
@@ -30,6 +38,9 @@ object PlanStore {
 
     private val payloadKey = stringPreferencesKey("studyPlanPayload")
     private val dayKeyName = stringPreferencesKey("studyPlanDay")
+    /** 포털 동기화가 넣은 값({타임: 저장값})과 그 날짜 — 다음 동기화에 없는 것만 지우려고. */
+    private val portalPayloadKey = stringPreferencesKey("studyPlanPortal")
+    private val portalDayKey = stringPreferencesKey("studyPlanPortalDay")
     private val mealItemsKey = stringPreferencesKey("mealItems")
     private val mealPayloadKey = stringPreferencesKey("mealPayload")
     private val mealAllergensKey = stringPreferencesKey("mealAllergens")
@@ -186,6 +197,32 @@ object PlanStore {
         }
     }
 
+    /**
+     * 학사시스템 연결 해제·계정 바꾸기 때 이전 학생의 것만 지웁니다 (2026-12-02 점검).
+     * 예전엔 아이디·비밀번호만 지워, 면학 위치(직접 고른 것 포함)·포털 기록·시간표·학사 캐시가 남아
+     * 위젯·Now Bar·홈이 다음 동기화 전까지 이전 학생의 면학 위치와 외출을 계속 보여 줬습니다.
+     * iOS AppModel.signOut 처럼 면학 위치 저장값(studyPlanPayload/Day)과 포털 기록(studyPlanPortal/Day),
+     * 마지막 동기화 시각, 그리고 [cacheNames]·[cachePrefixes] 에 해당하는 JSON 캐시를 한 번의 edit 로 지웁니다.
+     * 테마·색·학년·알레르기·위젯 설정과 급식·날씨 같은 학교 공통 캐시는 건드리지 않습니다(호출부가 이름으로 고름).
+     */
+    suspend fun clearStudentData(context: Context, cacheNames: Collection<String>, cachePrefixes: Collection<String>) {
+        context.planDataStore.edit { prefs ->
+            prefs.remove(payloadKey)
+            prefs.remove(dayKeyName)
+            prefs.remove(portalPayloadKey)
+            prefs.remove(portalDayKey)
+            prefs.remove(lastSyncAtKey)
+            val cached = prefs.asMap().keys.map { it.name }
+                .filter { it.startsWith("cacheValue_") }
+                .map { it.removePrefix("cacheValue_") }
+            val targets = cached.filter { name -> name in cacheNames || cachePrefixes.any { name.startsWith(it) } }
+            for (name in targets) {
+                prefs.remove(cacheValueKey(name))
+                prefs.remove(cacheTimeKey(name))
+            }
+        }
+    }
+
     /** 위젯 불투명도 기본값(%) — 삼성 홈의 아크릴 흐림 위에 얹을 때의 진하기. */
     const val DEFAULT_WIDGET_OPACITY = 45
 
@@ -270,6 +307,37 @@ object PlanStore {
         val current = payload(context, date).toMutableMap()
         if (place != null) current[slot.name] = place.storageValue else current.remove(slot.name)
         write(context, current, dayKey(date))
+    }
+
+    /**
+     * 포털 동기화 결과를 한 번에 씁니다. 지난번 동기화가 넣었는데 이번엔 없는 타임(도서관 자리를 취소함, 교과교실 신청이
+     * 반려됨 등)은, 지금 값이 그때 넣은 값 그대로일 때만 지웁니다 — 그 사이 직접 고른 위치는 그대로(2026-12-02 제보).
+     * [removeMissing] 이 false 면(일부 조회 실패) 지우지 않고 덮어쓰기만 합니다.
+     */
+    suspend fun applyPortal(context: Context, fresh: Map<PlanSlot, StudyPlace>, date: LocalDate = today(), removeMissing: Boolean = true) {
+        val day = dayKey(date)
+        val prefs = context.planDataStore.data.first()
+        val before = if (prefs[portalDayKey] == day) {
+            runCatching { JSONObject(prefs[portalPayloadKey] ?: "{}").let { j -> j.keys().asSequence().associateWith { j.getString(it) } } }
+                .getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+        val current = payload(context, date).toMutableMap()
+        val now = fresh.entries.associate { it.key.name to it.value.storageValue }.toMutableMap()
+        for ((slot, value) in before) {
+            if (slot in now) continue
+            if (removeMissing) {
+                if (current[slot] == value) current.remove(slot)
+            } else {
+                now[slot] = value // 이번엔 확인하지 못했으니 기록만 이어 둡니다.
+            }
+        }
+        fresh.forEach { (slot, place) -> current[slot.name] = place.storageValue }
+        write(context, current, day)
+        val json = JSONObject()
+        now.forEach { (k, v) -> json.put(k, v) }
+        context.planDataStore.edit { it[portalPayloadKey] = json.toString(); it[portalDayKey] = day }
     }
 
     suspend fun write(context: Context, payload: Map<String, String>, dayKey: String) {

@@ -558,7 +558,8 @@ internal fun WeatherCard(onOpen: () -> Unit, modifier: Modifier = Modifier) {
         SeoulWeather.get(context)?.let { forecast = it }
     }
     val f = forecast
-    val now = LocalDateTime.now()
+    // 예보 시각은 서울 기준 — 폰 시간대가 달라도 '오늘'·지난 시간을 서울 시각으로 가립니다(날씨 화면과 같게). (2026-12-02 점검)
+    val now = LocalDateTime.now(PlanStore.seoulZone)
     val today = f?.days?.firstOrNull { it.date == now.toLocalDate() }
     val upcoming = f?.hours.orEmpty().filter { !it.time.isBefore(now.withMinute(0).withSecond(0).withNano(0)) }
     DashboardCard(

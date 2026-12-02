@@ -13,7 +13,10 @@ class HiHanaEvoApplication : Application() {
         super.onCreate()
         // 디버그 빌드에서만 웹뷰를 chrome://inspect 로 들여다볼 수 있게 — 포털 페이지의 JS/DOM 문제 진단용.
         if (BuildConfig.DEV) android.webkit.WebView.setWebContentsDebuggingEnabled(true)
-        // 면학실·도서관 신청 로그 파일 위치 (dev 빌드만 기록).
+        // (2026-12-02) 사용 중지 버전 정책 — 워커·위젯처럼 화면 없이 도는 포털 요청도 막을 수 있게 저장값을 먼저 읽어 둡니다.
+        VersionPolicy.init(this)
+        // 새로 설치한 사람은 Now Bar 를 켠 채로 (이미 쓰던 사람은 그대로).
+        LiveActivity.seedDefault(this)
         AlimNotifier.ensureChannel(this)
         BoardNotifier.ensureChannel(this)
         // 하이하나 Neo 에서 업데이트한 뒤 처음 — 예전 작업·알람은 옛 클래스 이름(com.yhjang.timetable.…)을 가리켜 그대로 두면

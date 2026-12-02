@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import android.webkit.CookieManager
+import androidx.glance.appwidget.updateAll
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.skh.hihanaevo.widget.HiHanaEvoWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -76,12 +78,33 @@ object HanaCredentialStore {
         prefs(context).edit().apply {
             if (value != null) putString(KEY_ID, value) else remove(KEY_ID)
         }.apply()
+        unblockLogin(context)
     }
 
     fun setMemPwd(context: Context, value: String?) {
         prefs(context).edit().apply {
             if (value != null) putString(KEY_PWD, value) else remove(KEY_PWD)
         }.apply()
+        unblockLogin(context)
+    }
+
+    // 포털이 아이디·비밀번호를 거절한 뒤 — 계정을 다시 넣을 때까지 어떤 로그인도 보내지 않습니다(5회 실패 시 계정 잠김).
+    // 예전엔 백그라운드 작업만 24시간 쉬고, 앱을 열면 시간표·게시판·급식 등이 저마다 틀린 비밀번호로 다시 로그인해 한 번에
+    // 여러 번 실패가 쌓일 수 있었습니다(웹에서 비밀번호를 바꾼 뒤 — 2026-12-02 제보로 점검). 시간이 지나도 풀리지 않습니다.
+    private const val BLOCK_PREFS = "hana_login_block"
+    private const val KEY_BLOCKED = "message"
+
+    private fun blockPrefs(context: Context) = context.applicationContext.getSharedPreferences(BLOCK_PREFS, Context.MODE_PRIVATE)
+
+    /** 거절당한 뒤면 그때의 이유("비밀번호가 올바르지 않습니다" 등), 아니면 null. */
+    fun loginBlocked(context: Context): String? = blockPrefs(context).getString(KEY_BLOCKED, null)
+
+    fun blockLogin(context: Context, reason: String) {
+        blockPrefs(context).edit().putString(KEY_BLOCKED, reason).commit()
+    }
+
+    private fun unblockLogin(context: Context) {
+        blockPrefs(context).edit().remove(KEY_BLOCKED).commit()
     }
 
     fun hasCredentials(context: Context): Boolean = memId(context) != null && memPwd(context) != null
@@ -89,6 +112,71 @@ object HanaCredentialStore {
     fun clear(context: Context) {
         setMemId(context, null)
         setMemPwd(context, null)
+    }
+}
+
+// MARK: - 연결 해제 (이전 학생 데이터 지우기)
+
+/**
+ * 학사시스템 '연결 해제'와 다른 학생 아이디로 바꿔 저장할 때 쓰는 정리 (2026-12-02 점검).
+ * 예전 연결 해제는 [HanaCredentialStore.clear] 로 아이디·비밀번호만 지워서, 이전 학생의 면학 위치·외출·시간표·학사 캐시가
+ * 남아 위젯·Now Bar·홈이 다음 동기화 전까지 이전 학생의 면학 위치와 외출 블록을 계속 보여 줬습니다.
+ * iOS AppModel.signOut 의 목록(자격 증명, 외출, timetable_latest·places·academic_schedule_4w·academic_exams·academic_alim·
+ * 게시판별 캐시, 장소 다시 읽기, 위젯·실시간 활동 다시 그리기, 포털 세션 초기화)을 안드로이드 저장소 이름으로 옮겼습니다.
+ *
+ * 지우지 않는 것: 테마·색·학년·알레르기·위젯 설정, 빠른 링크·홈 순서, 사용자가 직접 넣은 일정([UserAgendaStore]),
+ * 급식·날씨 같은 학교 공통 캐시, 게시판 읽음·요약·게시글 일정(학교 공통 게시판), 알리미 읽음 표시(알리미 번호가 학생마다 달라 섞이지 않음),
+ * 심야면학([MidnightSessionStore] — 학사시스템과 따로 로그인·해제), 구글 클래스룸([ClassroomBridge] — 학교 구글 계정으로 따로 연결·해제).
+ */
+object HanaAccountReset {
+
+    /** 학생마다 다른 [PlanStore] JSON 캐시 — 이름은 각 저장소의 상수와 같아야 합니다. */
+    private val CACHE_NAMES = listOf(
+        "timetable_latest",       // HanaTimetableSync.NAME_LATEST
+        "academic_schedule_4w",   // HanaAcademicRepository.schedule
+        "academic_schedule",      // 예전 2주치 학사일정 — schedule()/cachedSchedule() 가 아직 폴백으로 읽음
+        "academic_exams",         // HanaAcademicRepository.upcomingExams
+        "academic_alim",          // HanaAcademicRepository.alim
+        "outing_spans",           // OutingSchedule.CACHE
+        "homestay_history",       // HomeStaySchedule.HISTORY_CACHE — 학사일정에서 뽑은 귀가·귀교 기억
+    )
+
+    /** 주마다·게시판마다 이름이 붙는 캐시. */
+    private val CACHE_PREFIXES = listOf(
+        "timetable_week_",        // HanaTimetableSync.NAME_PREFIX + 주 월요일
+        "academic_board_",        // HanaAcademicRepository.board — 게시판별 목록
+    )
+
+    /** 연결 해제 — 아이디·비밀번호를 지우고 이전 학생의 데이터도 지웁니다. */
+    suspend fun signOut(context: Context) {
+        HanaCredentialStore.clear(context)
+        clearStudentData(context)
+    }
+
+    /**
+     * 이전 학생의 데이터만 지우고, 메모리에 설치된 블록을 비운 뒤 위젯·Now Bar 를 다시 그립니다.
+     * 아이디·비밀번호는 건드리지 않아, 다른 아이디로 바꿔 저장할 때도 씁니다.
+     */
+    suspend fun clearStudentData(context: Context) {
+        val app = context.applicationContext
+        // 저장소: 면학 위치(직접 고른 것 포함 — iOS 도 places 를 통째로 지움)·포털 기록·마지막 동기화 시각·학생별 캐시.
+        runCatching { PlanStore.clearStudentData(app, CACHE_NAMES, CACHE_PREFIXES) }
+            .onFailure { Log.w("HanaAccountReset", "PlanStore clear failed", it) }
+        HanaSyncGate.clear(app)
+        OutingNotifier.reset(app)
+        HanaPortalClient.get().resetSession()
+
+        // 메모리: 캐시를 지워도 이미 설치된 표·블록은 남아 있으니 비웁니다.
+        Timetable.installFetched(null)
+        OutingSchedule.clearInstalled()
+        // 학사일정 캐시가 비었으니 귀가 기간·공휴일도 빈 값으로 다시 계산됩니다.
+        runCatching { HomeStaySchedule.refresh(app) }
+        MorningBrief.clear(app)
+
+        // 기다리던 외출이 없어졌고 자격 증명도 없으면 5분 확인 알람을 내립니다.
+        BoardWatch.schedule(app)
+        runCatching { HiHanaEvoWidget().updateAll(app) }
+        runCatching { LiveActivity.update(app) }
     }
 }
 
@@ -105,6 +193,11 @@ sealed class HanaPortalException(message: String) : Exception(message) {
     class Transient(detail: String) : HanaPortalException("학사시스템이 응답하지 않습니다 (잠시 후 다시 시도)\n$detail")
     /** 요청은 보냈지만 기다리는 시간 안에 응답이 오지 않음 — 서버는 그 요청을 계속 처리하고 있을 수 있습니다. */
     class Timeout(detail: String) : HanaPortalException("응답이 오지 않았습니다\n$detail")
+    /**
+     * (2026-12-02) 사용 중지 버전 — 관리자가 이 앱 버전을 위험하다고 표시해 포털 요청을 보내기 전에 멈춘 것([VersionPolicy]).
+     * 로그인 실패가 아닙니다: [HanaCredentialStore.blockLogin]·[HanaSyncGate] 를 건드리지 않고, 메시지(서버 문구)를 그대로 보여 줍니다.
+     */
+    class VersionBlocked(message: String) : HanaPortalException(message)
 
     /** 세션 만료로 로그인 페이지가 내려온 경우 — [authenticatedRaw] 가 재로그인을 결정하는 내부 신호. */
     internal data object LoginPage : HanaPortalException("로그인 페이지가 내려왔습니다")
@@ -157,6 +250,8 @@ data class HanaDailySync(
     val classrooms: List<HanaClassroomEntry> = emptyList(),
     /** 교과교실 응답 원문 앞부분 — 스키마 확인용 진단(로그에만 남깁니다). */
     val classroomRawSample: String? = null,
+    /** 교과교실 조회가 실패해 빈 목록이면 false — 지난번에 넣은 교과교실을 지우지 않게. */
+    val classroomsOk: Boolean = true,
 )
 
 private fun JSONObject.optStringOrNull(key: String): String? =
@@ -198,6 +293,9 @@ class HanaPortalClient private constructor() {
 
             override fun loadForRequest(url: HttpUrl): List<Cookie> = cookieStore[url.host] ?: emptyList()
         })
+        // (2026-12-02) 사용 중지 버전이면 포털로 가는 모든 요청(로그인 포함)을 보내기 전에 멈춥니다 — 포털 요청은 전부 이 클라이언트
+        // (와 newBuilder 로 만든 사본, 인터셉터도 함께 복사됨)를 거치므로 여기 한 곳이면 빠짐없이 막힙니다.
+        .addInterceptor(VersionPolicy.portalInterceptor)
         .build()
 
     private fun mergeCookies(host: String, incoming: List<Cookie>) {
@@ -265,9 +363,10 @@ class HanaPortalClient private constructor() {
         val assignments = async { requestAssignments(date) }
         val programs = async { requestPrograms(date) }
         // 교과교실 신청은 응답 형식이 바뀌어도 나머지 동기화를 막지 않도록 실패를 삼킵니다.
-        val classrooms = async { runCatching { requestClassrooms(date) }.getOrElse { Pair(emptyList(), "실패: ${it.message}") } }
-        val (classroomList, classroomRaw) = classrooms.await()
-        HanaDailySync(assignments.await(), programs.await(), classroomList, classroomRaw)
+        val classrooms = async { runCatching { requestClassrooms(date) } }
+        val classroomResult = classrooms.await()
+        val (classroomList, classroomRaw) = classroomResult.getOrElse { Pair(emptyList(), "실패: ${it.message}") }
+        HanaDailySync(assignments.await(), programs.await(), classroomList, classroomRaw, classroomsOk = classroomResult.isSuccess)
     }
 
     // MARK: 교과교실 신청 조회
@@ -298,7 +397,11 @@ class HanaPortalClient private constructor() {
                 ?: json.optJSONArray("list")
                 ?: json.optJSONArray("itemList")
                 ?: json.optJSONArray("result")
-                ?: return Pair(emptyList(), sample)
+                // (2026-12-02 점검) 목록 키가 하나도 없는 응답(세션이 덜 붙은 포털 응답)을 '신청 없음'으로 돌려주면
+                // classroomsOk 가 true 로 남아 applyPortal 이 지난번에 넣은 교과교실을 지웠습니다. 실패로 던져
+                // requestDailySync 의 runCatching 이 classroomsOk = false 가 되게 합니다 — 진단용 원문은 메시지에 그대로.
+                // 알려진 키 아래의 빈 배열은 여전히 정상적인 '신청 없음'입니다.
+                ?: throw HanaPortalException.UnexpectedResponse("[classroom] 목록 없음 $sample")
 
             fun first(row: JSONObject, vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
                 if (!row.has(key) || row.isNull(key)) null
@@ -344,7 +447,13 @@ class HanaPortalClient private constructor() {
 
     /** 로그인 페이지를 새로 받을 때마다 X-Hana-Login-Token 값이 바뀌므로, 매 시도마다 새로 읽어옵니다. */
     private fun performLogin(context: Context) {
+        // (2026-12-02) 사용 중지 버전이면 로그인 시도 자체를 하지 않습니다 — 인터셉터도 막지만, 아래 blockLogin(로그인 실패로 자동
+        // 로그인 멈춤)까지 갈 길이 없다는 걸 여기서 분명히 해 둡니다.
+        VersionPolicy.ensureAllowed(context)
         if (!HanaCredentialStore.hasCredentials(context)) throw HanaPortalException.MissingCredentials
+        HanaCredentialStore.loginBlocked(context)?.let {
+            throw HanaPortalException.LoginFailed("$it — 계정 잠김을 막으려고 자동 로그인을 멈췄습니다. 설정에서 계정을 다시 입력해 주세요")
+        }
         val memId = HanaCredentialStore.memId(context)!!
         val memPwd = HanaCredentialStore.memPwd(context)!!
 
@@ -370,7 +479,13 @@ class HanaPortalClient private constructor() {
 
             val statusCode = if (json.has("statusCode")) json.optInt("statusCode") else 200
             if (statusCode >= 400) {
-                throw HanaPortalException.LoginFailed(loginFailureMessage(json.optStringOrNull("responseMessage")))
+                val reason = loginFailureMessage(json.optStringOrNull("responseMessage"))
+                // 이 시도가 보낸 계정이 지금도 저장된 계정일 때만 멈춥니다(2026-12-02 점검) — 느린 자동 로그인이 옛 비밀번호로
+                // 실패해 돌아왔을 때, 그사이 사용자가 새로 넣은 계정까지 '자동 로그인 멈춤'으로 묶지 않게.
+                if (HanaCredentialStore.memId(context) == memId && HanaCredentialStore.memPwd(context) == memPwd) {
+                    HanaCredentialStore.blockLogin(context, reason)
+                }
+                throw HanaPortalException.LoginFailed(reason)
             }
         }
     }
@@ -504,7 +619,11 @@ class HanaPortalClient private constructor() {
         }
         transient?.let { throw it }
         login(context)
-        requestJson(path, params, referer).also { lastAuthenticatedAt = System.currentTimeMillis() }
+        val json = requestJson(path, params, referer)
+        // 다시 로그인한 뒤의 응답도 같은 검사를 — 세션이 덜 붙어 목록 키만 빠진 응답이 '글 없음'처럼 넘어가지 않게(2026-12-02 제보).
+        if (!isValid(json)) throw HanaPortalException.UnexpectedResponse("[$path] 다시 로그인한 뒤에도 목록이 없는 응답")
+        lastAuthenticatedAt = System.currentTimeMillis()
+        json
     }
 
     private fun requestJson(path: String, params: List<Pair<String, String>>, referer: String): JSONObject {
@@ -597,6 +716,23 @@ class HanaPortalClient private constructor() {
         lastAuthenticatedAt = System.currentTimeMillis()
     }
 
+    /**
+     * 연결 해제·계정 바꾸기 때 이전 학생의 세션을 버립니다 — iOS PortalClient.resetSession 과 같습니다 (2026-12-02 점검).
+     * 쿠키가 남으면 다음 계정의 첫 요청이 이전 학생 세션으로 '로그인된 것처럼' 통과할 수 있습니다.
+     * 이 앱의 웹뷰는 포털 전용이라([syncCookiesToWebView] 참고) 웹뷰 쿠키도 함께 지웁니다.
+     */
+    fun resetSession() {
+        synchronized(loginLock) {
+            cookieStore.clear()
+            lastLoginAt = 0L
+            lastAuthenticatedAt = 0L
+        }
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+        }
+    }
+
     /** 마지막으로 인증된 응답을 받은 시각 — [ensureLoggedIn] 이 불필요한 왕복을 건너뛰는 기준. */
     @Volatile private var lastAuthenticatedAt = 0L
     private val SESSION_FRESH_MS = 3 * 60 * 1000L
@@ -649,7 +785,11 @@ class HanaPortalClient private constructor() {
 
         // 예약 오픈 직후처럼 서버가 요청을 오래 붙들고 있다가 답하는 경우, 브라우저처럼 한 번 보내고 길게 기다립니다
         // (newBuilder 는 연결 풀·쿠키를 그대로 공유합니다).
-        val caller = if (readTimeoutMs != null) client.newBuilder().readTimeout(readTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS).build() else client
+        val timed = if (readTimeoutMs != null) client.newBuilder().readTimeout(readTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS).build() else client
+        // 쓰기(POST 등 — 신청·취소·외출)는 OkHttp 가 끊긴 연결에서 같은 요청을 조용히 다시 보내지 않게 합니다. 기본값(켜짐)이면
+        // 이미 서버에 닿은 신청이 한 번 더 갈 수 있습니다 — 실패로 알리면 화면이 좌석표·내역을 다시 받아 실제 결과를 보여 줍니다.
+        // (2026-12-02 점검)
+        val caller = if (method != "GET") timed.newBuilder().retryOnConnectionFailure(false).build() else timed
         caller.newCall(request).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (looksLikeLoginPage(body)) throw HanaPortalException.LoginPage
@@ -818,6 +958,8 @@ object HanaSyncApplier {
         }
 
         if (sync.assignments.isEmpty()) Log.d(TAG, "배정 목록이 비어 있음 (date=$date, dow=${date.dayOfWeek})")
+        // 한 번에 모아 PlanStore.applyPortal 로 — 지난번 동기화가 넣었는데 이번엔 포털에 없는 타임(취소·반려)은 지웁니다.
+        val fresh = LinkedHashMap<PlanSlot, StudyPlace>()
         for (assignment in sync.assignments) {
             val slot = HanaAssignmentMapper.slotFor(assignment.stNm, date)
             if (slot == null) {
@@ -825,7 +967,7 @@ object HanaSyncApplier {
                 continue
             }
             val place = HanaAssignmentMapper.placeFor(assignment) ?: continue
-            PlanStore.set(context, place, slot, date)
+            fresh[slot] = place
             Log.d(
                 TAG,
                 "applied $slot -> ${describe(place)} floor=${assignment.floor ?: "-"} seat=${assignment.seatLabel ?: "-"}",
@@ -847,7 +989,7 @@ object HanaSyncApplier {
             val room = entry.room?.trim().orEmpty()
             // 교실명이 없으면 칩 없이 "교과교실"만 보여줍니다.
             val place = if (room.isEmpty()) StudyPlace.Other("교과교실", null) else StudyPlace.ClassroomPlace(Classroom.fromName(room))
-            PlanStore.set(context, place, slot, date)
+            fresh[slot] = place
             Log.d(TAG, "applied $slot -> ${describe(place)}")
         }
 
@@ -861,9 +1003,10 @@ object HanaSyncApplier {
                 program.isAfterSchool -> StudyPlace.AfterSchool(program.name, room)
                 else -> null
             } ?: continue
-            PlanStore.set(context, place, slot, date)
+            fresh[slot] = place
             Log.d(TAG, "applied $slot -> ${describe(place)}")
         }
+        PlanStore.applyPortal(context, fresh, date, removeMissing = sync.classroomsOk)
     }
 
     /** [HanaPlace] 로그에 남길 매핑 결과 한 줄 — 하위 타입 이름과 핵심 값만 담습니다. */

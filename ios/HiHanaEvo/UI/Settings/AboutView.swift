@@ -19,7 +19,49 @@ struct VersionLogo: View {
             plate.closeSubpath()
             let ink = Color(argb: 0xFF14233D)
             ctx.fill(plate.offsetBy(dx: 0, dy: 0.55), with: .color(ink.opacity(0.07)))
-            if major >= 14 {
+            if major >= 16 {
+                // 16 · 겹친 띠 — 안드로이드 VersionLogo.kt 의 RibbonColors·띠 경로와 같은 값(2026-12-02).
+                var clipped = ctx
+                clipped.clip(to: plate)
+                clipped.fill(plate, with: .linearGradient(Gradient(stops: [.init(color: Color(argb: 0xFF0A3B34), location: 0), .init(color: Color(argb: 0xFF0C5247), location: 0.55),
+                                                                           .init(color: Color(argb: 0xFF0B2F3F), location: 1)]),
+                                                         startPoint: CGPoint(x: 20, y: 6), endPoint: CGPoint(x: 80, y: 94)))
+                var mint = Path()
+                mint.move(to: CGPoint(x: 34, y: -12))
+                mint.addCurve(to: CGPoint(x: 112, y: 26), control1: CGPoint(x: 56, y: 8), control2: CGPoint(x: 84, y: 20))
+                mint.addLine(to: CGPoint(x: 112, y: -12)); mint.closeSubpath()
+                clipped.fill(mint, with: .linearGradient(Gradient(stops: [.init(color: Color(argb: 0xFFC6F7E9).opacity(0.55), location: 0),
+                                                                          .init(color: Color(argb: 0xFF5ED6BD).opacity(0.35), location: 0.5), .init(color: .clear, location: 1)]),
+                                                        startPoint: CGPoint(x: 96, y: 2), endPoint: CGPoint(x: 70, y: 26)))
+                var tealEdge = Path()
+                tealEdge.move(to: CGPoint(x: -12, y: 14))
+                tealEdge.addCurve(to: CGPoint(x: 112, y: 50), control1: CGPoint(x: 25, y: 10), control2: CGPoint(x: 70, y: 38))
+                var teal = tealEdge
+                teal.addLine(to: CGPoint(x: 112, y: 86))
+                teal.addCurve(to: CGPoint(x: -12, y: 50), control1: CGPoint(x: 70, y: 74), control2: CGPoint(x: 25, y: 46))
+                teal.closeSubpath()
+                var amberEdge = Path()
+                amberEdge.move(to: CGPoint(x: -12, y: 108))
+                amberEdge.addCurve(to: CGPoint(x: 112, y: 48), control1: CGPoint(x: 25, y: 94), control2: CGPoint(x: 70, y: 72))
+                var amber = amberEdge
+                amber.addLine(to: CGPoint(x: 112, y: 86))
+                amber.addCurve(to: CGPoint(x: -12, y: 132), control1: CGPoint(x: 70, y: 106), control2: CGPoint(x: 25, y: 118))
+                amber.closeSubpath()
+                clipped.fill(teal.offsetBy(dx: 0, dy: 1.6), with: .color(.black.opacity(0.2)))
+                clipped.fill(teal, with: .linearGradient(Gradient(stops: [.init(color: Color(argb: 0xFF8BEAD3), location: 0), .init(color: Color(argb: 0xFF19B7A0), location: 0.3),
+                                                                          .init(color: Color(argb: 0xFF0B6B60), location: 1)]),
+                                                        startPoint: CGPoint(x: 40, y: 21), endPoint: CGPoint(x: 30, y: 66)))
+                clipped.fill(amber.offsetBy(dx: 0, dy: 1.8), with: .color(.black.opacity(0.24)))
+                clipped.fill(amber, with: .linearGradient(Gradient(stops: [.init(color: Color(argb: 0xFFFFE2A0), location: 0), .init(color: Color(argb: 0xFFF6A93B), location: 0.35),
+                                                                           .init(color: Color(argb: 0xFFC96A12), location: 1)]),
+                                                         startPoint: CGPoint(x: 60, y: 70), endPoint: CGPoint(x: 72, y: 100)))
+                clipped.fill(plate, with: .linearGradient(Gradient(stops: [.init(color: .clear, location: 0.32), .init(color: .white.opacity(0.12), location: 0.52), .init(color: .clear, location: 0.72)]),
+                                                         startPoint: CGPoint(x: 8, y: 25), endPoint: CGPoint(x: 88, y: 80)))
+                for edge in [tealEdge, amberEdge] {
+                    clipped.stroke(edge, with: .color(.white.opacity(0.2)), lineWidth: 0.32)
+                }
+                clipped.stroke(plate, with: .linearGradient(Gradient(colors: [.white.opacity(0.24), .white.opacity(0.02)]), startPoint: CGPoint(x: 15, y: 6), endPoint: CGPoint(x: 85, y: 94)), lineWidth: 0.6)
+            } else if major >= 14 {
                 let p = SilkPalette.palette(for: major)
                 var cool = Path()
                 cool.move(to: CGPoint(x: -10, y: -12)); cool.addLine(to: CGPoint(x: 82, y: -12))
@@ -51,10 +93,81 @@ struct VersionLogo: View {
                 ctx.fill(plate, with: .linearGradient(Gradient(colors: [Color(argb: 0xFF5C6B8A), Color(argb: 0xFF2E3A55)]), startPoint: CGPoint(x: 20, y: 6), endPoint: CGPoint(x: 80, y: 94)))
             }
             ctx.stroke(plate, with: .color(ink.opacity(0.12)), lineWidth: 0.6)
-            let text = ctx.resolve(Text("\(major)").font(.system(size: major >= 10 ? 46 : 54, weight: .heavy, design: .rounded)).foregroundStyle(.white))
-            ctx.draw(text, at: CGPoint(x: 50, y: 50.5))
+            if major >= 16, let number = OutfitDigits.path(for: major) {
+                // 16 부터는 Outfit 숫자 윤곽(안드로이드와 같은 경로) — 판 높이의 약 48%, 긴 번호는 폭에 맞춰 줄입니다.
+                let scale = min(48.0 / 64.0, 72.0 / number.width)
+                let origin = CGPoint(x: (100 - number.width * scale) / 2, y: (100 - 64 * scale) / 2)
+                let placed = number.path.applying(CGAffineTransform(translationX: origin.x, y: origin.y).scaledBy(x: scale, y: scale))
+                ctx.fill(placed.offsetBy(dx: 0, dy: 0.35), with: .color(ink.opacity(0.14)))
+                ctx.fill(placed, with: .linearGradient(Gradient(stops: [.init(color: .white, location: 0.75), .init(color: Color(argb: 0xFFF2F5FC), location: 1)]),
+                                                       startPoint: CGPoint(x: 50, y: origin.y), endPoint: CGPoint(x: 50, y: origin.y + 64 * scale)))
+            } else {
+                let text = ctx.resolve(Text("\(major)").font(.system(size: major >= 10 ? 46 : 54, weight: .heavy, design: .rounded)).foregroundStyle(.white))
+                ctx.draw(text, at: CGPoint(x: 50, y: 50.5))
+            }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// 16 부터의 숫자 — Outfit(OFL, 굵기 800) 0~9 윤곽을 64 높이로 옮긴 것. 안드로이드 VersionLogo.kt outfitDigits 와 같은 경로(2026-12-02).
+/// '1' 은 두 막대가 겹친 모양이라 기본 채우기(non-zero)로 그립니다. 원 글꼴: github.com/google/fonts ofl/outfit, SIL OFL 1.1.
+enum OutfitDigits {
+    private static let outlines: [(CGFloat, String)] = [
+        (53.95, "M27.07 64 Q19.32 64 13.2 59.91 Q7.08 55.83 3.54 48.58 Q0 41.33 0 31.92 Q0 22.51 3.49 15.31 Q6.99 8.11 13.06 4.07 Q19.14 0.02 26.9 0.02 Q34.74 0.02 40.85 4.06 Q46.96 8.11 50.45 15.31 Q53.95 22.52 53.95 32.02 Q53.95 41.49 50.45 48.71 Q46.96 55.92 40.9 59.96 Q34.83 64 27.07 64 Z M26.97 50.5 Q30.53 50.5 33.06 48.38 Q35.59 46.26 36.95 42.12 Q38.3 37.98 38.3 31.99 Q38.3 26.02 36.95 21.92 Q35.59 17.81 33.05 15.67 Q30.5 13.53 26.89 13.53 Q23.42 13.53 20.88 15.63 Q18.33 17.74 16.99 21.84 Q15.64 25.94 15.64 31.91 Q15.64 37.91 16.99 42.05 Q18.33 46.19 20.88 48.34 Q23.42 50.5 26.97 50.5 Z"),
+        (27.23, "M11.78 62.99 L11.78 1.03 L27.23 1.03 L27.23 62.99 Z M0 14.03 L0 1.03 L26.35 1.03 L26.35 14.03 Z"),
+        (46.21, "M0.37 54.5 L24.63 29.76 Q26.44 27.9 27.56 26.36 Q28.69 24.82 29.18 23.45 Q29.67 22.07 29.67 20.6 Q29.67 17.28 27.53 15.36 Q25.39 13.44 21.87 13.44 Q18.55 13.44 15.82 15.33 Q13.09 17.22 10.27 21.59 L0 12.48 Q3.78 6.34 9.65 3.18 Q15.51 0.02 23.07 0.02 Q29.8 0.02 34.71 2.46 Q39.61 4.89 42.27 9.38 Q44.92 13.88 44.92 19.99 Q44.92 23.64 43.97 26.76 Q43.02 29.87 40.9 32.88 Q38.78 35.9 35.33 39.27 L19.27 54.89 Z M0.37 62.99 L0.37 54.5 L13.42 49.99 L46.21 49.99 L46.21 62.99 Z"),
+        (46.32, "M21.37 64 Q14.86 64 9.33 61.77 Q3.8 59.54 0 55.39 L9.9 45.62 Q11.47 47.9 14.6 49.33 Q17.72 50.76 21.13 50.76 Q24.04 50.76 26.25 49.75 Q28.47 48.75 29.74 46.87 Q31.01 44.99 31.01 42.39 Q31.01 39.75 29.71 37.89 Q28.41 36.03 25.99 35.04 Q23.58 34.04 20.21 34.04 Q18.51 34.04 16.62 34.26 Q14.73 34.48 13.61 34.92 L20.43 26.4 Q23.18 25.7 25.5 25.22 Q27.82 24.73 29.67 24.73 Q34.39 24.73 38.16 26.94 Q41.93 29.15 44.13 33.21 Q46.32 37.28 46.32 42.85 Q46.32 49.12 43.23 53.89 Q40.14 58.67 34.53 61.33 Q28.93 64 21.37 64 Z M13.61 34.92 L13.61 26.42 L27.99 9.53 L44.97 9.53 L30.09 26.42 Z M4.24 14.03 L4.24 1.03 L44.97 1.03 L44.97 9.53 L33.17 14.03 Z"),
+        (50.41, "M0 41.8 L19.47 1.03 L36.21 1.03 L16.28 41.8 Z M0 50.34 L0 41.8 L4.61 37.34 L50.41 37.34 L50.41 50.34 Z M29.15 62.99 L29.15 25.72 L44.4 25.72 L44.4 62.99 Z"),
+        (46.65, "M21.78 64 Q15.4 64 9.6 61.77 Q3.8 59.54 0 55.39 L9.96 45.62 Q11.54 47.9 14.64 49.33 Q17.74 50.76 21.22 50.76 Q24.28 50.76 26.5 49.69 Q28.73 48.62 30 46.62 Q31.27 44.62 31.27 41.95 Q31.27 39.24 29.98 37.21 Q28.69 35.18 26.32 34.04 Q23.95 32.91 20.69 32.91 Q17.72 32.91 15.2 33.76 Q12.67 34.61 10.71 36.1 L12.21 26.13 Q14.53 24.69 16.37 23.74 Q18.2 22.79 20.26 22.34 Q22.31 21.89 25.11 21.89 Q32.16 21.89 36.94 24.73 Q41.71 27.58 44.18 32.27 Q46.65 36.97 46.65 42.54 Q46.65 48.81 43.59 53.68 Q40.53 58.54 34.98 61.27 Q29.43 64 21.78 64 Z M10.71 36.1 L4.54 30.53 L7.65 1.03 L21.61 1.03 L18.4 29.56 Z M9.53 14.03 L7.65 1.03 L43.24 1.03 L43.24 14.03 Z"),
+        (47.0, "M23.49 64 Q16.85 64 11.53 61.13 Q6.21 58.25 3.1 53.35 Q0 48.44 0 42.32 Q0 34.72 5.27 27.01 L23.01 1.03 L40.47 1.03 L20.34 28.93 L14.51 28.43 Q15.84 26.29 17.2 24.75 Q18.55 23.21 20.58 22.35 Q22.62 21.5 25.87 21.5 Q31.79 21.5 36.54 24.25 Q41.3 27.01 44.15 31.68 Q47 36.36 47 42.24 Q47 48.38 43.89 53.3 Q40.77 58.23 35.47 61.12 Q30.18 64 23.49 64 Z M23.49 50.76 Q25.96 50.76 27.89 49.61 Q29.83 48.46 30.93 46.43 Q32.03 44.4 32.03 41.84 Q32.03 39.29 30.93 37.27 Q29.83 35.24 27.89 34.11 Q25.96 32.97 23.49 32.97 Q21.02 32.97 19.09 34.12 Q17.15 35.27 16.06 37.28 Q14.97 39.29 14.97 41.84 Q14.97 44.4 16.06 46.43 Q17.15 48.46 19.09 49.61 Q21.02 50.76 23.49 50.76 Z"),
+        (43.42, "M8.02 62.99 L28.27 9.57 L43.42 9.57 L24.01 62.99 Z M0 14.03 L0 1.03 L43.42 1.03 L43.42 9.57 L38.68 14.03 Z"),
+        (45.36, "M22.68 64 Q15.8 64 10.71 61.63 Q5.62 59.26 2.81 55.13 Q0 51 0 45.71 Q0 41.21 1.72 37.66 Q3.43 34.11 6.53 31.79 Q9.64 29.48 13.66 28.69 L13.39 31.55 Q9.9 30.85 7.43 28.7 Q4.96 26.55 3.64 23.45 Q2.32 20.34 2.32 17.04 Q2.32 12.08 4.89 8.24 Q7.47 4.39 12.07 2.2 Q16.67 0 22.68 0 Q28.71 0 33.27 2.2 Q37.82 4.39 40.4 8.24 Q42.98 12.08 42.98 17.04 Q42.98 20.34 41.69 23.45 Q40.4 26.55 37.94 28.7 Q35.49 30.85 31.97 31.55 L31.64 28.69 Q35.75 29.48 38.84 31.79 Q41.93 34.11 43.65 37.66 Q45.36 41.21 45.36 45.71 Q45.36 51 42.56 55.13 Q39.77 59.26 34.67 61.63 Q29.56 64 22.68 64 Z M22.68 50.98 Q25 50.98 26.77 49.99 Q28.54 49.01 29.55 47.3 Q30.57 45.58 30.57 43.42 Q30.57 41.23 29.55 39.56 Q28.54 37.89 26.77 36.91 Q25 35.92 22.68 35.92 Q20.36 35.92 18.59 36.91 Q16.82 37.89 15.81 39.56 Q14.79 41.23 14.79 43.42 Q14.79 45.58 15.81 47.3 Q16.82 49.01 18.59 49.99 Q20.36 50.98 22.68 50.98 Z M22.68 24.84 Q25.35 24.84 27.04 23.15 Q28.73 21.46 28.73 18.86 Q28.73 16.19 27.04 14.44 Q25.35 12.7 22.68 12.7 Q20.04 12.7 18.3 14.38 Q16.56 16.06 16.56 18.73 Q16.56 21.33 18.3 23.09 Q20.04 24.84 22.68 24.84 Z"),
+        (47.0, "M6.53 62.99 L26.68 35.09 L32.49 35.59 Q31.16 37.71 29.8 39.27 Q28.45 40.82 26.46 41.67 Q24.47 42.52 21.13 42.52 Q15.3 42.52 10.5 39.77 Q5.7 37.01 2.85 32.33 Q0 27.64 0 21.78 Q0 15.64 3.12 10.72 Q6.25 5.79 11.57 2.91 Q16.89 0.02 23.51 0.02 Q30.22 0.02 35.51 2.9 Q40.79 5.77 43.9 10.66 Q47 15.56 47 21.7 Q47 29.3 41.73 37.01 L23.99 62.99 Z M23.51 31.05 Q25.98 31.05 27.91 29.9 Q29.85 28.76 30.94 26.73 Q32.03 24.71 32.03 22.18 Q32.03 19.6 30.94 17.58 Q29.85 15.56 27.91 14.41 Q25.98 13.26 23.51 13.26 Q21.04 13.26 19.11 14.41 Q17.17 15.56 16.07 17.58 Q14.97 19.6 14.97 22.18 Q14.97 24.73 16.07 26.74 Q17.17 28.76 19.12 29.9 Q21.06 31.05 23.51 31.05 Z"),
+    ]
+    private static let digits: [(width: CGFloat, path: Path)] = outlines.map { ($0.0, parse($0.1)) }
+
+    /// 숫자들을 5 간격으로 이어 붙인 경로와 전체 폭.
+    static func path(for number: Int) -> (path: Path, width: CGFloat)? {
+        var out = Path()
+        var x: CGFloat = 0
+        let chars = String(number).compactMap { $0.wholeNumberValue }
+        guard !chars.isEmpty else { return nil }
+        for (i, d) in chars.enumerated() {
+            out.addPath(digits[d].path, transform: CGAffineTransform(translationX: x, y: 0))
+            x += digits[d].width + (i < chars.count - 1 ? 5 : 0)
+        }
+        return (out, x)
+    }
+
+    /// M·L·Q·C·Z 만 쓰는 절대 좌표 경로(생성기가 그렇게 씀).
+    private static func parse(_ d: String) -> Path {
+        var p = Path()
+        var nums: [CGFloat] = []
+        var op: Character = " "
+        func flush() {
+            switch op {
+            case "M": if nums.count >= 2 { p.move(to: CGPoint(x: nums[0], y: nums[1])) }
+            case "L": if nums.count >= 2 { p.addLine(to: CGPoint(x: nums[0], y: nums[1])) }
+            case "Q": if nums.count >= 4 { p.addQuadCurve(to: CGPoint(x: nums[2], y: nums[3]), control: CGPoint(x: nums[0], y: nums[1])) }
+            case "C": if nums.count >= 6 { p.addCurve(to: CGPoint(x: nums[4], y: nums[5]), control1: CGPoint(x: nums[0], y: nums[1]), control2: CGPoint(x: nums[2], y: nums[3])) }
+            case "Z": p.closeSubpath()
+            default: break
+            }
+            nums.removeAll()
+        }
+        for token in d.split(separator: " ") {
+            if let first = token.first, first.isLetter {
+                flush()
+                op = first
+                if let v = Double(token.dropFirst()) { nums.append(CGFloat(v)) }
+                if op == "Z" { flush(); op = " " }
+            } else if let v = Double(token) {
+                nums.append(CGFloat(v))
+            }
+        }
+        flush()
+        return p
     }
 }
 
@@ -80,6 +193,7 @@ struct AboutView: View {
     @State private var lastLogoTap = Date.distantPast
     @State private var logoBounce = 0
     @State private var opening = false
+    @State private var feedback = false
     var body: some View {
         List {
             Section {
@@ -127,6 +241,13 @@ struct AboutView: View {
                     Text("SideStore에 소스를 한 번 추가해 두면 새 버전이 나왔을 때 SideStore에서도 알려 줍니다.")
                 }
             }
+            // 만든 사람·의견 보내기 — 이름은 본명 대신 GitHub 아이디(누르면 공개 저장소). 2026-12-02.
+            Section("만든 사람") {
+                Link(destination: URL(string: "https://github.com/Kyoohan/hihana-neo")!) {
+                    LabeledContent("만든 사람", value: "Kyoohan").foregroundStyle(.primary)
+                }.materialRow()
+                Button("의견 보내기") { feedback = true }.materialRow()
+            }
             Section {
                 RouteLink("변경 사항", value: Route.changelog)
                 RouteLink("개인정보 보호", value: Route.privacy)
@@ -137,6 +258,7 @@ struct AboutView: View {
         // 업데이트 뒤 '정보' 줄과 설정 톱니의 'N' 은 바뀐 점을 보러 이 화면에 들어오면 지웁니다 — 예전엔 설정 화면이 닫힐 때만 지워
         // 정보에 들어갔다 나와도(아이패드는 설정 목록이 그대로 떠 있어 끝내) 남아 있었습니다.
         .onAppear { if WhatsNew.shared.pending { WhatsNew.shared.markSeen() } }
+        .sheet(isPresented: $feedback) { FeedbackView() }
         // 오프닝은 제 배경을 직접 그리고 끝에 그 배경이 걷히며 정보 화면이 드러나므로, 시트처럼 올라오지 않게 애니메이션 없이 띄웁니다.
         .fullScreenCover(isPresented: $opening) {
             EvoOpeningAuto { withoutAnimation { opening = false } }
@@ -200,11 +322,12 @@ struct ChangelogView: View {
     }
 }
 
-/// 오픈소스 라이선스 — 아이폰판은 바깥 라이브러리 없이 Apple 기본 프레임워크만 씁니다.
+/// 오픈소스 라이선스 — 아이폰판은 바깥 코드 라이브러리 없이 Apple 기본 프레임워크만 씁니다. 버전 로고 숫자는 Outfit(OFL) 윤곽.
 struct LicensesView: View {
     private let libs: [(String, String, String)] = [
         ("SwiftUI · Foundation · WebKit · WidgetKit · ActivityKit", "Apple 플랫폼 기본 프레임워크", "https://developer.apple.com/documentation"),
         ("SF Symbols", "Apple — 앱 안 아이콘", "https://developer.apple.com/sf-symbols/"),
+        ("Outfit", "SIL Open Font License 1.1 — 16부터 버전 로고의 숫자 모양", "https://github.com/Outfitio/Outfit-Fonts"),
     ]
 
     var body: some View {
@@ -221,7 +344,7 @@ struct LicensesView: View {
                         .materialRow()
                     }
                 }
-            } footer: { Text("외부 라이브러리를 쓰지 않습니다.") }
+            } footer: { Text("코드 라이브러리는 쓰지 않고, 글꼴 윤곽 하나만 가져다 씁니다.") }
         }
     }
 }

@@ -195,7 +195,10 @@ fun LibraryApplyScreen(
                 notice = "$failure — 확인하는 중이니 그대로 두거나 다른 자리를 눌러도 됩니다"
                 val before = map
                 loadMap(quiet = true)
-                val after = map?.takeIf { it !== before }?.seats?.firstOrNull { it.cont == seat.cont }
+                // 그사이 다른 타임 칸을 눌렀으면 이 자리는 다시 신청하지 않습니다 — 새 타임 좌석표의 같은 번호로 누르지도 않은 타임에
+                // 신청이 들어갈 수 있었습니다(2026-12-02 점검). 판정도 원래 타임 좌석표로만.
+                val after = map?.takeIf { it !== before && slotId == id }?.seats?.firstOrNull { it.cont == seat.cont }
+                if (slotId != id) notice = "$failure — 다른 타임으로 옮겨 ${seat.cont} 은 다시 신청하지 않았습니다"
                 when {
                     after?.mine == true -> notice = "${seat.cont} 신청이 실제로는 반영됐습니다"
                     // 서버는 "이미 예약된 좌석"이라 했는데 새 좌석표에선 비어 있는 경우 — 오픈 직후 같은 자리를 거의 동시에 누른
@@ -221,7 +224,8 @@ fun LibraryApplyScreen(
             loadMap(quiet = true)
             busy = false
             pendingText = null
-            val after = map?.takeIf { it !== before }?.seats?.firstOrNull { it.cont == seat.cont }
+            // 다른 타임으로 옮겼으면 새 타임 좌석표로 판정하지 않고 서버 문구대로(아래 after == null).
+            val after = map?.takeIf { it !== before && slotId == id }?.seats?.firstOrNull { it.cont == seat.cont }
             val nowMine = after?.mine == true
             notice = when {
                 // 좌석표를 새로 못 받았으면 서버 문구대로.

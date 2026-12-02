@@ -36,7 +36,6 @@ import com.skh.hihanaevo.ui.OneUiFullScreen
 import com.skh.hihanaevo.ui.OneUiGroup
 import com.skh.hihanaevo.ui.OneUiSectionTitle
 import com.skh.hihanaevo.ui.onPageVariantColor
-import java.time.LocalDate
 import java.time.LocalDateTime
 
 /** 통합 검색에서 고른 결과 — 여는 일은 MainActivity 가 합니다(글은 이 화면 위에, 학사일정은 검색을 닫고). */
@@ -83,7 +82,7 @@ fun UnifiedSearchScreen(
     }
     val agenda = remember(terms, schedule, agendaExtras, studentGrade) {
         if (terms.isEmpty()) emptyList()
-        else Agenda.merge(schedule, studentGrade, agendaExtras, LocalDate.now().minusDays(30)).filter { hit(it.title, it.detail) }
+        else Agenda.merge(schedule, studentGrade, agendaExtras, PlanStore.today().minusDays(30)).filter { hit(it.title, it.detail) }
     }
     val boardHits = remember(terms, boards) { if (terms.isEmpty()) emptyList() else boards.filter { (_, p) -> hit(p.title, p.writer) } }
     val classroomHits = remember(terms, classroom) {
@@ -92,7 +91,8 @@ fun UnifiedSearchScreen(
     }
     val alimHits = remember(terms, alims) { if (terms.isEmpty()) emptyList() else alims.filter { hit(it.content, it.writer) } }
     val readIds = remember(ClassroomReadStore.revision.intValue) { ClassroomReadStore.readIds(context) }
-    val now = remember { LocalDateTime.now() }
+    // 일정·글 시각이 모두 서울 기준이라 '오늘'·'지금'도 서울로 (위의 PlanStore.today() 포함). (2026-12-02 점검)
+    val now = remember { LocalDateTime.now(PlanStore.seoulZone) }
     val query = input.trim()
 
     OneUiFullScreen(title = "통합 검색", subtitle = "일정 · 게시판 · 클래스룸 · 알리미", onDismiss = onDismiss) { toolbar ->

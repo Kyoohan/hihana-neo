@@ -54,6 +54,9 @@ object OutingSchedule {
         }.getOrDefault(emptyList())
     }
 
+    /** 연결 해제 때 — 캐시([CACHE])는 [HanaAccountReset] 이 지우고, 여기선 메모리에 설치된 외출 블록을 비웁니다 (2026-12-02 점검). */
+    fun clearInstalled() = install(emptyList())
+
     private fun install(spans: List<OutingSpan>) {
         Timetable.installOutings(spans)
         revision++

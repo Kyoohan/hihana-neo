@@ -35,6 +35,9 @@ final class TimetableClient: NSObject, WKNavigationDelegate {
 
     /// 표 HTML — 못 받으면 nil.
     func loadTableHTML() async -> String? {
+        // 사용 중지 버전이면 숨은 웹뷰로도 포털을 열지 않습니다(2026-12-02) — ensureLoggedIn 은 막혀도 오류를 삼키므로,
+        // 여기서 따로 보지 않으면 남은 세션 쿠키를 심어 시간표 페이지를 그대로 불러 버립니다. nil 이면 받아 둔 시간표를 그대로 씁니다.
+        guard (try? PortalClient.checkVersion()) != nil else { return nil }
         // 앱이 막 켜졌을 땐 아직 로그인 전이라 넘길 쿠키가 없습니다 — 먼저 세션을 살립니다.
         await PortalClient.shared.ensureLoggedIn()
         let cookies = await PortalClient.shared.sessionCookies()

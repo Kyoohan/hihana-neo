@@ -113,7 +113,7 @@ internal fun TodayDashboard(
     agendaExtras: List<AgendaItem> = emptyList(),
     onOpenAgenda: (AgendaItem) -> Unit = {},
     /** 지금 시각 — '오늘 브리프'의 자리(오전엔 '지금' 아래, 그 뒤엔 '오늘 남은 일정' 아래)를 정합니다. */
-    now: LocalDateTime = LocalDateTime.now(),
+    now: LocalDateTime = LocalDateTime.now(PlanStore.seoulZone), // 부르는 쪽과 같은 서울 기준 (2026-12-02 점검)
     boardPosts: List<HanaBoardPost>,
     isLoadingBoard: Boolean,
     boardCategoryLabel: String,

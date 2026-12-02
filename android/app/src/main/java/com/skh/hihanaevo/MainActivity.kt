@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.collect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.asPaddingValues
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import androidx.compose.animation.core.Animatable
 import com.skh.hihanaevo.ui.OneUiChipStrip
 import com.skh.hihanaevo.ui.onPageVariantColor
@@ -380,6 +381,8 @@ class MainActivity : ComponentActivity() {
         const val TAB_CLASSROOM = "classroom"
         /** 외출·외박 승인 알림 — 외출 내역을 엽니다. */
         const val TAB_OUTING_HISTORY = "outing_history"
+        /** (2026-12-02) 공지 알림(RemoteNoticeNotifier) — 탭은 그대로 두고 공지 팝업만 띄웁니다. */
+        const val TAB_NOTICE = "notice"
     }
 }
 
@@ -495,6 +498,8 @@ private fun HiHanaEvoAppContent(
     }
     // 계정 유무는 화면 상태로 들고 있어야 연동 직후 '지금' 카드·게시판 등이 바로 바뀝니다.
     var hasCredentials by remember { mutableStateOf(HanaCredentialStore.hasCredentials(context)) }
+    // 연결된 아이디 — 계정 창에서 다른 학생 아이디로 바꿔 저장했는지 알아보려고 들고 있습니다 (2026-12-02 점검).
+    var accountId by remember { mutableStateOf(HanaCredentialStore.memId(context)?.takeIf { hasCredentials }) }
     // 계정을 연결·해제하면 게시판 새 글 5분 확인도 따라 걸고 거둡니다.
     LaunchedEffect(hasCredentials) { BoardWatch.schedule(context) }
     // 오프라인 표시 — 네트워크 오류로 동기화에 실패하면 다이얼로그 대신 헤더에 조용히 표시하고 캐시로 버팁니다.
@@ -1072,16 +1077,19 @@ private fun HiHanaEvoAppContent(
 
     // 공지 팝업(RemoteNotice) — 실행할 때와 앱으로 돌아올 때(15분에 한 번까지) 서버에 걸린 공지를 읽어 처음 보는 것이면 띄웁니다.
     var remoteNotice by remember { mutableStateOf<RemoteNotice?>(null) }
-    suspend fun checkRemoteNotice() {
+    // (2026-12-02) network=false 는 알림을 누르고 들어왔을 때 — 서버에 다시 묻지 않고 백그라운드가 받아 둔 공지로 바로 판단합니다.
+    // 실행 직후의 확인과 겹쳐도 먼저 찾은 쪽 하나만 띄웁니다(같은 공지를 두 번 그리지 않게).
+    suspend fun checkRemoteNotice(network: Boolean = true) {
         if (remoteNotice != null) return
-        runCatching { RemoteNoticeStore.pending(context) }
+        runCatching { RemoteNoticeStore.pending(context, network) }
             .onFailure { Log.w("RemoteNotice", "check failed", it) }
-            .getOrNull()?.let { remoteNotice = it }
+            .getOrNull()?.let { if (remoteNotice == null) remoteNotice = it }
     }
     LaunchedEffect(Unit) { checkRemoteNotice() }
 
 
-    fun checkUpdateNow() {
+    // (2026-12-02) [onFound] — 새 버전을 찾으면 이어서 할 일(공지의 '업데이트' 버튼은 바로 받기·설치로). 정보 화면의 수동 확인은 null.
+    fun checkUpdateNow(onFound: (() -> Unit)? = null) {
         if (!AppUpdater.isConfigured) {
             updateState = UpdateState.Error("이 빌드에는 업데이트 저장소가 설정되어 있지 않습니다.")
             return
@@ -1093,6 +1101,7 @@ private fun HiHanaEvoAppContent(
                     onSuccess = { info -> if (info != null) UpdateState.Available(info) else UpdateState.UpToDate },
                     onFailure = { e -> UpdateState.Error("확인하지 못했습니다: ${e.message ?: "네트워크 오류"}") },
                 )
+            if (updateState is UpdateState.Available) onFound?.invoke()
         }
     }
 
@@ -1117,6 +1126,18 @@ private fun HiHanaEvoAppContent(
                     onFailure = { e -> updateState = UpdateState.Error("다운로드하지 못했습니다: ${e.message ?: "네트워크 오류"}") },
                 )
         }
+    }
+
+    /**
+     * (2026-12-02) 공지(action "update")의 '업데이트' 버튼 — 큰 버전 안내(MajorUpdateDialog)의 '업데이트'와 같은 길: 정보 화면을 열고
+     * 바로 받기·설치. 다만 공지는 캐시로 버튼을 띄웠을 수 있어, 먼저 이 빌드의 채널(개발은 개발 릴리스)로 강제 확인한 뒤
+     * 새 버전이 있을 때만 받습니다. 없으면 정보 화면에 '최신 버전이 설치되어 있습니다', 실패하면 그 이유가 남습니다.
+     * 이미 받는 중이면 다시 확인하지 않고 정보 화면만 엽니다(진행 창이 그대로 보이게).
+     */
+    fun updateFromNotice() {
+        showingAppInfo = true
+        if (updateState is UpdateState.Downloading) return
+        checkUpdateNow { installUpdate() }
     }
 
     // API 33+ 알림 권한 — 앱 첫 진입 시 한 번 요청합니다. 투어가 뜨면 투어의 권한 장이 묻으므로 건너뜁니다
@@ -1166,6 +1187,8 @@ private fun HiHanaEvoAppContent(
             MainActivity.TAB_ACADEMIC, MainActivity.TAB_BOARD -> tab = TabIndex.BOARD
             MainActivity.TAB_TODAY -> tab = TabIndex.HOME
             MainActivity.TAB_OUTING_HISTORY -> quickHistory = ApplyService.OUTING
+            // (2026-12-02) 공지 알림을 누르고 들어옴 — 지금 화면 그대로 두고 팝업만(아직 닫지 않은 공지라 그대로 뜹니다).
+            MainActivity.TAB_NOTICE -> scope.launch { checkRemoteNotice(network = false) }
             // 투어의 클래스룸 연결 장에서 브라우저를 다녀온 것이면 투어를 이어 가도록 화면을 열지 않습니다.
             MainActivity.TAB_CLASSROOM -> {
                 if (tourKind == null) tab = TabIndex.CLASSROOM
@@ -1343,8 +1366,27 @@ private fun HiHanaEvoAppContent(
         // 투어 로그인 화면에서 학년을 골랐을 수 있습니다.
         studentGrade = PlanStore.studentGrade(context)
         val now = HanaCredentialStore.hasCredentials(context)
-        val linkedNow = now && !hasCredentials
+        val idNow = HanaCredentialStore.memId(context)?.takeIf { now }
+        // 다른 학생 아이디로 바꿔 저장했으면 새로 연동한 것과 같이 다룹니다 (2026-12-02 점검).
+        val switched = now && hasCredentials && accountId != null && idNow != accountId
+        val linkedNow = now && (!hasCredentials || switched)
+        // 연결 해제했거나 계정을 바꿨으면 — 저장소는 HanaAccountReset 이 이미 비웠고, 화면이 들고 있던 이전 학생의
+        // 학사일정·게시판·알리미·면학 위치도 비웁니다. 예전엔 해제 뒤에도 다음 동기화 전까지 그대로 보였습니다 (2026-12-02 점검).
+        if ((!now && hasCredentials) || switched) {
+            scheduleEntries = emptyList()
+            scheduleError = null
+            boardPosts = emptyList()
+            homeBoardPosts = emptyList()
+            boardUnreadCounts = emptyMap()
+            alimList = emptyList()
+            alimUnread = 0
+            weekday1Supervisor = null
+            lastSyncAt = 0L
+            timetableRevision++
+            runCatching { syncEverywhere() }
+        }
         hasCredentials = now
+        accountId = idNow
         if (linkedNow) {
             runCatching { syncFromHana() }
             runCatching { loadSchedule(true) }
@@ -1381,6 +1423,9 @@ private fun HiHanaEvoAppContent(
         var first = true
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event != androidx.lifecycle.Lifecycle.Event.ON_RESUME) return@LifecycleEventObserver
+            // (2026-12-02) 사용 중지 버전 띠를 다시 판단 — 마지막 확인이 7일을 넘겼으면 여기서 풀립니다. 서버에 새로 묻는 것은 아래
+            // checkRemoteNotice(공지와 같은 15분 제한)가 맡습니다.
+            VersionPolicy.refreshState()
             if (first) { first = false; return@LifecycleEventObserver }
             now = LocalDateTime.now(PlanStore.seoulZone)
             scope.launch {
@@ -1743,9 +1788,17 @@ private fun HiHanaEvoAppContent(
             axisSettle(1f)
         }
     }
+    // (2026-12-02) 사용 중지 버전 — VersionPolicy 의 상태를 구독합니다(정책을 받거나 복귀해 다시 판단하면 바로 바뀜).
+    val versionBlockedMessage = VersionPolicy.bannerMessage
+    // 띠 가운데(상태 바 아래) 높이 — 본문 상자를 이만큼 내립니다. 처음 한 프레임은 0 이라 잠깐 겹쳐 보일 수 있습니다.
+    var versionBannerBodyPx by remember { mutableIntStateOf(0) }
+    val versionBannerSpace = if (versionBlockedMessage != null) with(LocalDensity.current) { versionBannerBodyPx.toDp() } else 0.dp
     Box(
         Modifier
             .fillMaxSize()
+            // (2026-12-02) 사용 중지 버전 띠가 있으면 그 높이만큼 아래에서 시작합니다 — 아래 띠는 상태 바 높이를 포함해 그리므로 본문의
+            // 상태 바 여백(머리·버튼 섬이 스스로 띄우는 몫)이 띠 아래로 가려져, 머리가 띠 바로 밑에서 시작합니다.
+            .padding(top = versionBannerSpace)
             .hazeSourceUnlessPerf(dialogHazeState)
             .onSizeChanged { rootSize = it }
             .draggable(
@@ -2564,6 +2617,19 @@ private fun HiHanaEvoAppContent(
     }
     }
 
+    // (2026-12-02) 사용 중지 버전 띠 — 위 본문 상자를 띠 높이만큼 내려 두고 그 자리에 얹습니다(겹쳐 덮지 않게). 설정·알리미 같은 전체 화면과
+    // 다이얼로그는 이 뒤에 그려져 띠를 덮습니다 — 그 화면들이 자기 머리(닫기 버튼)를 상태 바 바로 아래에 두기 때문입니다.
+    if (versionBlockedMessage != null) {
+        Box(Modifier.fillMaxSize()) {
+            VersionBlockedBanner(
+                message = versionBlockedMessage,
+                onUpdate = { updateFromNotice() },
+                onBodyHeight = { versionBannerBodyPx = it },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+    }
+
     editingSlot?.let { slot ->
         PlaceEditorDialog(
             slot = slot,
@@ -2594,6 +2660,7 @@ private fun HiHanaEvoAppContent(
             // 투어 로그인에 성공하면 투어를 마치길 기다리지 않고 바로 연동 — 끝낼 즈음엔 시간표·일정이 채워져 있습니다.
             onAccountLinked = {
                 hasCredentials = true
+                accountId = HanaCredentialStore.memId(context)
                 scope.launch {
                     studentGrade = PlanStore.studentGrade(context)
                     runCatching { syncFromHana() }
@@ -2638,10 +2705,15 @@ private fun HiHanaEvoAppContent(
 
     // 업데이트 안내·투어가 떠 있으면 그 뒤에 — 팝업이 겹치지 않게.
     remoteNotice?.takeIf { majorUpdatePrompt == null && tourKind == null }?.let { notice ->
-        RemoteNoticeDialog(notice, onDismiss = {
-            RemoteNoticeStore.markSeen(context, notice.id)
-            remoteNotice = null
-        })
+        RemoteNoticeDialog(
+            notice,
+            onDismiss = {
+                // (2026-12-02) repeat 공지는 오늘만 닫고, 떠 있는 공지 알림도 함께 지웁니다(markClosed).
+                RemoteNoticeStore.markClosed(context, notice)
+                remoteNotice = null
+            },
+            onUpdate = { updateFromNotice() },
+        )
     }
 
     if (axisWeather) SeoulWeatherScreen(until = null, onDismiss = { axisWeather = false })
@@ -5089,6 +5161,8 @@ internal fun loginFailureMessage(e: Throwable): String = when (e) {
     is HanaPortalException.MissingCredentials -> e.message ?: "아이디/비밀번호를 먼저 등록해 주세요"
     is HanaPortalException.TokenNotFound -> e.message ?: "로그인 페이지를 불러오지 못했습니다"
     is HanaPortalException.UnexpectedResponse -> "학사시스템 응답을 확인하지 못했습니다"
+    // (2026-12-02) 사용 중지 버전 — 로그인 실패가 아니라 이 버전이 막힌 것이라 서버 문구를 그대로.
+    is HanaPortalException.VersionBlocked -> e.message ?: VersionPolicy.DEFAULT_MESSAGE
     else -> "네트워크 오류로 로그인을 확인하지 못했습니다"
 }
 
@@ -5103,10 +5177,14 @@ private fun HanaAccountDialog(onDismiss: () -> Unit) {
     var isChecking by remember { mutableStateOf(false) }
     var loginSucceeded by remember { mutableStateOf<Boolean?>(null) }
     var loginFailure by remember { mutableStateOf<String?>(null) }
+    var isSigningOut by remember { mutableStateOf(false) }
 
     fun saveAndCheck() {
         val id = memId.trim()
         val pwd = memPwd.trim()
+        // 다른 학생 아이디로 바꿔 저장하면 로그인 확인 전에 이전 학생의 면학 위치·외출·시간표·학사 캐시를 지웁니다 (2026-12-02 점검).
+        // 같은 아이디(비밀번호만 바꿈)면 그대로 둡니다 — 같은 학생의 데이터라 지우면 다음 동기화까지 홈이 비기만 합니다.
+        val switching = HanaCredentialStore.memId(context)?.let { it != id } == true
         HanaCredentialStore.setMemId(context, id)
         HanaCredentialStore.setMemPwd(context, pwd)
         hasCredentials = true
@@ -5114,6 +5192,8 @@ private fun HanaAccountDialog(onDismiss: () -> Unit) {
         loginFailure = null
         isChecking = true
         scope.launch {
+            // 정리 도중 창을 닫아도(창의 scope 취소) 반쯤 지운 채로 남지 않게 끝까지 합니다.
+            if (switching) withContext(NonCancellable) { HanaAccountReset.clearStudentData(context) }
             // fetchDailySync 자체가 IO 로 전환하지만, 저장 직후 네트워크 대기 동안
             // 메인 스레드가 막히지 않도록 명시적으로 IO 에서 돌립니다.
             val result = withContext(Dispatchers.IO) {
@@ -5144,14 +5224,33 @@ private fun HanaAccountDialog(onDismiss: () -> Unit) {
         title = "학사시스템 연동",
         buttons = buildList {
             if (hasCredentials) {
-                add(OneUiDialogButton("연결 해제", { HanaCredentialStore.clear(context); onDismiss() }, destructive = true))
+                // 아이디·비밀번호만 지우던 것을 이전 학생 데이터까지 지우게 바꿨습니다 — 다 지운 뒤 닫아야 홈이 빈 상태로 다시 읽습니다
+                // (닫으면 이 창의 scope 가 취소되므로 먼저 닫지 않고, 바깥을 눌러 닫혀도 끝까지 하도록 NonCancellable) (2026-12-02 점검).
+                add(
+                    OneUiDialogButton(
+                        "연결 해제",
+                        {
+                            if (!isSigningOut) {
+                                isSigningOut = true
+                                scope.launch {
+                                    runCatching { withContext(NonCancellable) { HanaAccountReset.signOut(context) } }
+                                        .onFailure { Log.w("HanaLogin", "연결 해제 정리 실패", it) }
+                                    onDismiss()
+                                }
+                            }
+                        },
+                        enabled = !isChecking,
+                        destructive = true,
+                        busyText = if (isSigningOut) "해제 중" else null,
+                    ),
+                )
             }
             add(OneUiDialogButton("닫기", onDismiss))
             add(
                 OneUiDialogButton(
                     "저장",
                     ::saveAndCheck,
-                    enabled = !isChecking && memId.trim().isNotEmpty() && memPwd.trim().isNotEmpty(),
+                    enabled = !isChecking && !isSigningOut && memId.trim().isNotEmpty() && memPwd.trim().isNotEmpty(),
                     busyText = if (isChecking) "확인 중" else null,
                 ),
             )

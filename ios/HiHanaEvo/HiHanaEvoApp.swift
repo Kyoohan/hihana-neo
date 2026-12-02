@@ -8,6 +8,7 @@ struct HiHanaEvoApp: App {
 
     init() {
         Keychain.wipeIfFreshInstall()
+        LiveSchedule.seedDefault()
         let model = AppModel()
         AppModel.current = model
         _model = State(initialValue: model)
@@ -63,6 +64,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     if isPad { nav.tab = .board; nav.select(.boardPost(url: url, title: nil)) }
                     else { nav.tab = .home; nav.paths[.home] = [.boardPost(url: url, title: nil)] }
                 }
+            case "board":
+                // 여러 새 글을 묶은 알림 — 그 게시판 목록으로(안드로이드 BoardNotifier 와 같게, 2026-12-02 점검).
+                if let raw = info["board"] as? Int, let c = BoardCategory(rawValue: raw) { AppModel.current?.selectBoard(c) }
+                if isPad { nav.open(.board) } else { nav.tab = .home; nav.paths[.home] = [.board] }
+            case "notice":
+                // 앱 공지(2026-12-02) — 옮겨 갈 화면은 없고, 앱이 앞으로 오면 RootView.checkPrompts 가 아직 닫지 않은 그 공지를 팝업으로 띄웁니다.
+                break
             default:
                 // 데일리 브리핑 — 홈 맨 위의 브리핑으로.
                 if id.hasPrefix("brief-") { nav.tab = .home; nav.paths[.home] = [] }

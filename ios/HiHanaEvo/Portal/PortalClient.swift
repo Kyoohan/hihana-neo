@@ -14,6 +14,9 @@ enum PortalError: LocalizedError, Equatable {
     case loginPage
     /// 로그인 실패가 확인된 뒤 — 계정 잠금(5회 실패)을 막으려고 계정을 다시 넣을 때까지 자동 로그인을 쉽니다.
     case suspended
+    /// 관리자가 이 앱 버전을 사용 중지함(VersionPolicy) — 포털에 아무것도 보내지 않습니다. 문구는 서버가 준 것 그대로(2026-12-02).
+    /// 계정 문제가 아니라서 needsAccount 가 아니고, 로그인 멈춤(blockedKey)도 걸지 않습니다 — 업데이트하면 계정을 다시 넣지 않고 바로 쓰게.
+    case versionBlocked(String)
 
     var errorDescription: String? {
         switch self {
@@ -26,6 +29,7 @@ enum PortalError: LocalizedError, Equatable {
         case .timeout(let d): "응답이 오지 않았습니다\n\(d)"
         case .loginPage: "로그인 페이지가 내려왔습니다"
         case .suspended: "로그인에 실패해 자동 로그인을 멈췄습니다. 설정에서 계정을 다시 입력해 주세요"
+        case .versionBlocked(let m): m
         }
     }
 
@@ -54,9 +58,24 @@ actor PortalClient {
     private let session: URLSession
     private var lastLoginAt: Date = .distantPast
     private var lastAuthenticatedAt: Date = .distantPast
-    private var loginTask: Task<Void, Error>?
-    private var suspended = false
+    /// 진행 중인 로그인 — 어느 세션 세대(sessionGeneration)에 시작됐는지 함께 둡니다(2026-12-02 점검).
+    /// resetSession(계정을 새로 넣음) 전에 시작된 로그인은 옛 아이디·비밀번호를 이미 읽어 간 것이라, 새 로그인이 그 결과를 이어받으면 안 됩니다.
+    private var loginTask: (id: Int, generation: Int, task: Task<Void, Error>)?
+    private var loginTaskSeq = 0
+    private var sessionGeneration = 0
+    /// 포털이 아이디·비밀번호를 거절했다는 표시 — 계정을 다시 넣을 때까지 어떤 로그인도 보내지 않습니다(5회 실패 시 계정 잠김).
+    /// 예전엔 이 값이 메모리에만 있어, 앱을 새로 켜거나 백그라운드 새로 고침이 앱을 깨울 때마다 틀린 비밀번호로 한 번씩 다시
+    /// 로그인했습니다(웹에서 비밀번호를 바꾼 뒤 5번이면 잠김 — 2026-12-02 제보). 공유 저장소라 위젯·백그라운드도 같이 봅니다.
+    static let blockedKey = "portal.loginBlocked"
+    static var loginBlocked: Bool { SharedContainer.defaults.bool(forKey: blockedKey) }
     private static let sessionFresh: TimeInterval = 3 * 60
+
+    /// 사용 중지 버전이면 포털에 보내기 전에 멈춥니다(2026-12-02) — 로그인·JSON·원문·HTML·쓰기 요청이 모두 이 actor 를 거치므로 여기 한 곳에서.
+    /// 매 요청마다 공유 저장소를 읽는 것은 JSON 몇 백 바이트 해석이라 네트워크 요청 하나에 비하면 무시할 만합니다.
+    /// 화면(웹 보기·시간표 웹뷰·첨부 받기)이 포털을 직접 여는 곳은 이 함수를 불러 같은 규칙을 따릅니다.
+    static func checkVersion() throws {
+        if let m = VersionPolicy.blockedMessage() { throw PortalError.versionBlocked(m) }
+    }
 
     init() {
         let config = URLSessionConfiguration.default
@@ -72,17 +91,34 @@ actor PortalClient {
     /// 로그인 — 이미 진행 중이면 그것을 기다리고, 기다리는 동안 다른 요청이 로그인을 마쳤으면 그 세션을 그대로 씁니다.
     func login() async throws {
         let requestedAt = Date()
-        if let running = loginTask { try await running.value; return }
+        while let running = loginTask {
+            if running.generation == sessionGeneration { try await running.task.value; return }
+            // 계정을 새로 넣기 전에 시작된 로그인(2026-12-02 점검) — 옛 계정으로 보낸 것이라 성공해도 새 계정 로그인이 아니고,
+            // 실패해도 새 비밀번호가 틀렸다는 뜻이 아닙니다. 두 로그인이 엇갈리지 않게 끝나기만 기다리고 결과는 버린 뒤 새로 로그인합니다.
+            _ = await running.task.result
+            if loginTask?.id == running.id {
+                loginTask = nil
+                // 옛 로그인이 reset 뒤에 받아 둔 세션 쿠키(옛 계정 것일 수 있음)도 비웁니다.
+                for c in HTTPCookieStorage.shared.cookies(for: Self.baseURL) ?? [] { HTTPCookieStorage.shared.deleteCookie(c) }
+            }
+        }
         if lastLoginAt >= requestedAt { return }
+        let generation = sessionGeneration
+        loginTaskSeq += 1
+        let id = loginTaskSeq
         let task = Task { try await performLogin() }
-        loginTask = task
-        defer { loginTask = nil }
+        loginTask = (id: id, generation: generation, task: task)
+        // 기다리던 쪽이 옛 로그인을 먼저 치우고 새 로그인을 넣었을 수 있어, 내 것일 때만 비웁니다.
+        defer { if loginTask?.id == id { loginTask = nil } }
         try await task.value
-        lastLoginAt = Date()
+        // reset 전에 시작된 로그인의 성공은 '방금 로그인함'으로 치지 않습니다 — 새 계정 로그인이 건너뛰어지지 않게.
+        if generation == sessionGeneration { lastLoginAt = Date() }
     }
 
     private func performLogin() async throws {
-        if suspended { throw PortalError.suspended }
+        // 버전 막힘을 먼저 — 로그인 멈춤 문구('계정을 다시 입력')보다 '업데이트하라'가 지금 할 일이라서(2026-12-02).
+        try Self.checkVersion()
+        if Self.loginBlocked { throw PortalError.suspended }
         guard let id = Credentials.memId, let pwd = Credentials.memPwd else { throw PortalError.missingCredentials }
 
         let pageURL = Self.base + "/main/login/login.do"
@@ -104,14 +140,20 @@ actor PortalClient {
         }
         let status = (json["statusCode"] as? Int) ?? 200
         if status >= 400 {
-            suspended = true
+            // 이 시도가 보낸 계정이 지금도 저장된 계정일 때만 멈춥니다(2026-12-02 점검) — 옛 비밀번호로 보낸 느린 로그인이
+            // 실패해 돌아왔을 때, 그사이 Credentials.save 가 풀어 둔 새 계정을 다시 묶지 않게.
+            if Credentials.memId == id && Credentials.memPwd == pwd {
+                SharedContainer.defaults.set(true, forKey: Self.blockedKey)
+            }
             throw PortalError.loginFailed(Self.failureMessage(json["responseMessage"] as? String))
         }
     }
 
     /// 계정을 새로 넣었을 때 — 멈춰 둔 자동 로그인을 풀고 세션을 비웁니다.
     func resetSession() {
-        suspended = false
+        SharedContainer.defaults.removeObject(forKey: Self.blockedKey)
+        // 세대를 올려, 이 시점 전에 시작된 로그인을 login() 이 이어받지 않게 합니다(2026-12-02 점검).
+        sessionGeneration += 1
         lastLoginAt = .distantPast
         lastAuthenticatedAt = .distantPast
         for c in HTTPCookieStorage.shared.cookies(for: Self.baseURL) ?? [] { HTTPCookieStorage.shared.deleteCookie(c) }
@@ -119,6 +161,8 @@ actor PortalClient {
 
     /// 세션과 상관없이 다시 로그인 — 웹 화면이 로그인 페이지로 튕겼을 때 스스로 복구하는 데 씁니다.
     func relogin() async throws {
+        // 쿠키를 지우기 전에 — 막힌 버전이면 세션만 날리고 로그인은 못 하는 상태가 되지 않게(2026-12-02).
+        try Self.checkVersion()
         for c in HTTPCookieStorage.shared.cookies(for: Self.baseURL) ?? [] { HTTPCookieStorage.shared.deleteCookie(c) }
         lastAuthenticatedAt = .distantPast
         lastLoginAt = .distantPast
@@ -176,11 +220,14 @@ actor PortalClient {
         if let transient { throw transient }
         try await login()
         let json = try await requestJSON(path, params: params, referer: referer)
+        // 다시 로그인한 뒤의 응답도 같은 검사를 — 세션이 덜 붙어 목록 키만 빠진 응답이 '글 없음'처럼 넘어가지 않게(2026-12-02 제보).
+        guard isValid(json) else { throw PortalError.unexpected("[\(path)] 다시 로그인한 뒤에도 목록이 없는 응답") }
         lastAuthenticatedAt = Date()
         return json
     }
 
     private func requestJSON(_ path: String, params: [(String, String)], referer: String) async throws -> [String: Any] {
+        try Self.checkVersion()
         var req = browserRequest(Self.base + path, referer: referer)
         req.httpMethod = "POST"
         req.httpBody = Self.form(params)
@@ -218,6 +265,7 @@ actor PortalClient {
     }
 
     private func requestRaw(_ path: String, params: [(String, String)], method: String, referer: String, timeout: TimeInterval?) async throws -> RawResponse {
+        try Self.checkVersion()
         var req: URLRequest
         if method.uppercased() == "GET" {
             var c = URLComponents(string: path.hasPrefix("http") ? path : Self.base + path)!
@@ -243,6 +291,7 @@ actor PortalClient {
     /// 페이지를 브라우저처럼(Accept: text/html) 받습니다.
     func authenticatedHTML(_ path: String) async throws -> String {
         func fetch() async throws -> String {
+            try Self.checkVersion()
             var req = browserRequest(Self.base + path, referer: Self.base + "/")
             req.httpMethod = "GET"
             req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")

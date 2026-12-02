@@ -6,7 +6,8 @@ enum DailySync {
     struct Program { let stNm: String; let gubun: String?; let name: String; let building: String?; let room: String?; let date: String? }
     /// 교과교실 신청 — 면학 배정 목록은 이걸 반영하지 않아 따로 받습니다.
     struct ClassroomEntry { let stNm: String?; let room: String?; let date: String?; let status: String?; let cancelled: Bool }
-    struct Sync { let assignments: [Assignment]; let programs: [Program]; let classrooms: [ClassroomEntry] }
+    /// classroomsOK — 교과교실 조회가 실패해 빈 목록이면, 지난번 동기화가 넣은 교과교실을 지우지 않게.
+    struct Sync { let assignments: [Assignment]; let programs: [Program]; let classrooms: [ClassroomEntry]; var classroomsOK = true }
 
     private static func params(_ date: LocalDate) -> [(String, String)] {
         [("cp", "1"), ("searchSDate", date.iso), ("searchEDate", date.iso), ("listType", "list")]
@@ -17,7 +18,8 @@ enum DailySync {
         async let a = assignments(date)
         async let p = programs(date)
         async let c = classrooms(date)
-        return Sync(assignments: try await a, programs: try await p, classrooms: (try? await c) ?? [])
+        let rooms = try? await c
+        return Sync(assignments: try await a, programs: try await p, classrooms: rooms ?? [], classroomsOK: rooms != nil)
     }
 
     static func assignments(_ date: LocalDate) async throws -> [Assignment] {
@@ -41,9 +43,18 @@ enum DailySync {
     }
 
     /// 교과교실 신청 — 배열 위치와 필드명이 확정되지 않아 후보를 넓게 훑습니다.
+    /// 알려진 배열 위치 중 하나라도 있으면 그 목록(빈 배열이면 진짜 '신청 없음'), 하나도 없으면 nil.
+    /// (2026-12-02 점검) 예전엔 목록 키가 아예 없는 응답(세션이 덜 붙은 포털 응답)도 `?? []` 로 '신청 없음'이 돼
+    /// classroomsOK 가 true 로 남고, applyPortal 이 지난번에 넣은 교과교실을 지웠습니다 — 그런 응답은 실패로 봅니다.
+    private static func classroomRows(_ json: [String: Any]) -> [[String: Any]]? {
+        json.dict("paging")?.array("result") ?? json.array("list") ?? json.array("itemList") ?? json.array("result")
+    }
+
     static func classrooms(_ date: LocalDate) async throws -> [ClassroomEntry] {
-        let json = try await PortalClient.shared.authenticatedJSON("/main/classroom/apply-list.json", params: params(date))
-        let rows = json.dict("paging")?.array("result") ?? json.array("list") ?? json.array("itemList") ?? json.array("result") ?? []
+        // (2026-12-02 점검) isValid 를 넘겨 목록이 없는 응답이면 한 번 다시 로그인하고, 그래도 없으면 throw → fetch 가 classroomsOK = false.
+        let json = try await PortalClient.shared.authenticatedJSON("/main/classroom/apply-list.json", params: params(date),
+                                                                    isValid: { classroomRows($0) != nil })
+        guard let rows = classroomRows(json) else { throw PortalError.unexpected("[classroom] 교과교실 신청 응답에 목록이 없습니다") }
         func first(_ r: [String: Any], _ keys: String...) -> String? { keys.lazy.compactMap { r.str($0) }.first }
         return rows.map { r in
             ClassroomEntry(
@@ -55,11 +66,13 @@ enum DailySync {
         }
     }
 
-    /// 배정 → 교과교실 신청 → 1인2기·방과후 순으로 덮어씁니다(포털 시간표와 같은 우선순위).
+    /// 배정 → 교과교실 신청 → 1인2기·방과후 순으로 덮어씁니다(포털 시간표와 같은 우선순위). 지난번 동기화가 넣었는데 이번엔
+    /// 포털에 없는 타임(도서관 자리를 취소함, 교과교실 신청이 반려됨 등)은 지웁니다 — 그 사이 직접 바꾼 위치는 그대로(2026-12-02 제보).
     static func apply(_ sync: Sync, date: LocalDate, isRestDay: Bool) {
+        var fresh: [PlanSlot: StudyPlace] = [:]
         for a in sync.assignments {
             guard let slot = PlanSlot.from(portalName: a.stNm, date: date, isRestDay: isRestDay), let place = place(for: a) else { continue }
-            PlaceStore.set(place, slot: slot, date: date)
+            fresh[slot] = place
         }
         for c in sync.classrooms {
             if c.cancelled { continue }
@@ -68,17 +81,18 @@ enum DailySync {
             if ["취소", "반려", "거절", "미승인", "불가"].contains(where: status.contains) { continue }
             guard let st = c.stNm, let slot = PlanSlot.from(portalName: st, date: date, isRestDay: isRestDay) else { continue }
             let room = (c.room ?? "").trimmingCharacters(in: .whitespaces)
-            PlaceStore.set(room.isEmpty ? .other(category: "교과교실", location: nil) : .classroom(room), slot: slot, date: date)
+            fresh[slot] = room.isEmpty ? .other(category: "교과교실", location: nil) : .classroom(room)
         }
         for p in sync.programs where p.date == date.iso {
             guard let slot = PlanSlot.from(portalName: p.stNm, date: date, isRestDay: isRestDay) else { continue }
             let room = [p.building, p.room].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
             switch p.gubun {
-            case "O": PlaceStore.set(.oneTwo(activity: p.name, room: room.isEmpty ? nil : room), slot: slot, date: date)
-            case "A": PlaceStore.set(.afterSchool(course: p.name, room: room.isEmpty ? nil : room), slot: slot, date: date)
+            case "O": fresh[slot] = .oneTwo(activity: p.name, room: room.isEmpty ? nil : room)
+            case "A": fresh[slot] = .afterSchool(course: p.name, room: room.isEmpty ? nil : room)
             default: break
             }
         }
+        PlaceStore.applyPortal(fresh, date: date, removeMissing: sync.classroomsOK)
     }
 
     static func place(for a: Assignment) -> StudyPlace? {

@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -46,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -404,6 +406,9 @@ fun MidnightStudyScreen(onDismiss: () -> Unit, initialSession: Int = 1) {
     var session by remember { mutableStateOf(initialSession) }
     var floor by remember { mutableStateOf<Int?>(null) }
     var data by remember { mutableStateOf<MidnightDashboard?>(null) }
+    // data 가 어느 (타임, 요청한 층)으로 받은 현황인지. 타임·층을 바꾸면 새 현황이 올 때까지 옛 좌석표가 남는데,
+    // 그 사이 좌석을 누르면 옛 좌석표로 판단한 신청·취소가 새 타임·층으로 나갔습니다(2026-12-02 점검).
+    var loadedKey by remember { mutableStateOf<Pair<Int, Int?>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -424,20 +429,25 @@ fun MidnightStudyScreen(onDismiss: () -> Unit, initialSession: Int = 1) {
 
     LaunchedEffect(loggedIn, session, floor, reload) {
         if (!loggedIn) return@LaunchedEffect
+        val want = session to floor
+        var got = want
         loading = true
         error = null
         try {
             var result = try {
-                MidnightApi.dashboard(context, session, floor)
+                MidnightApi.dashboard(context, want.first, want.second)
             } catch (e: MidnightException) {
                 // 2타임이 없는 날(고사기간 등)이면 사이트처럼 1타임으로.
-                if (session == 2 && Regex("2타임|고사기간").containsMatchIn(e.message.orEmpty())) {
+                if (want.first == 2 && Regex("2타임|고사기간").containsMatchIn(e.message.orEmpty())) {
                     session = 1
-                    MidnightApi.dashboard(context, 1, floor)
+                    got = 1 to want.second
+                    MidnightApi.dashboard(context, 1, want.second)
                 } else throw e
             }
             // 층은 서버 기본값을 그대로 씁니다 — 예전엔 받은 층을 상태에 다시 써서 같은 현황을 두 번 받았습니다.
+            // 같은 타임·층 새로고침이면 옛 좌석표를 비우지 않고 그대로 두었다가 바꿔 끼웁니다(깜빡임 없음).
             data = result
+            loadedKey = got
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -446,12 +456,24 @@ fun MidnightStudyScreen(onDismiss: () -> Unit, initialSession: Int = 1) {
         loading = false
     }
 
-    fun act(block: suspend () -> MidnightDashboard, success: String) {
+    /** 보이는 좌석표가 지금 고른 타임·층의 것인지 — 누른 순간의 상태로 판단합니다. */
+    fun showsSelection(): Boolean = midnightShowsSelection(loadedKey, data?.floor, session, floor)
+
+    // 요청은 누른 순간의 타임·층으로 보내고, 응답이 왔을 때 그사이 다른 타임·층을 골랐으면 그 응답을 화면에 쓰지 않고
+    // 지금 고른 쪽을 다시 받습니다 — 옛 타임 응답이 새 타임 좌석표 자리에 들어가지 않게(2026-12-02 점검).
+    fun act(block: suspend (session: Int, floor: Int?) -> MidnightDashboard, success: String) {
         if (busy) return
         busy = true
+        val key = session to floor
         scope.launch {
             notice = try {
-                data = block()
+                val result = block(key.first, key.second)
+                if (session == key.first && floor == key.second) {
+                    data = result
+                    loadedKey = key
+                } else {
+                    reload++
+                }
                 success
             } catch (e: CancellationException) {
                 throw e
@@ -538,23 +560,39 @@ fun MidnightStudyScreen(onDismiss: () -> Unit, initialSession: Int = 1) {
                     d = d,
                     session = session,
                     floor = floor ?: d.floor,
+                    shownSession = loadedKey?.first ?: session,
+                    shownFloor = d.floor ?: loadedKey?.second,
+                    stale = !showsSelection(),
+                    staleError = error?.takeIf { !loading },
                     busy = busy,
                     onSession = { session = it },
                     onFloor = { floor = it },
                     onSeat = { seat ->
                         when {
-                            seat.mine -> act({ MidnightApi.cancel(context, session, floor) }, "${seat.number}번 좌석 신청을 취소했습니다")
+                            // 다른 타임·층 좌석표가 아직 남아 있으면 아무 요청도 보내지 않습니다(2026-12-02 점검).
+                            !showsSelection() -> Unit
+                            seat.mine -> act({ s, f -> MidnightApi.cancel(context, s, f) }, "${seat.number}번 좌석 신청을 취소했습니다")
                             seat.occupied -> notice = "${seat.number}번은 ${seat.applicantName ?: "다른 학생"}이 신청했습니다"
                             d.hasReservation -> notice = "이미 ${d.reservationSeat}번을 신청했습니다 — 먼저 취소해 주세요"
                             !d.canApply -> notice = d.helpText
-                            else -> act({ MidnightApi.reserve(context, seat.number, session, floor) }, "${seat.number}번 좌석 신청이 완료되었습니다")
+                            else -> act({ s, f -> MidnightApi.reserve(context, seat.number, s, f) }, "${seat.number}번 좌석 신청이 완료되었습니다")
                         }
                     },
-                    onCancel = { act({ MidnightApi.cancel(context, session, floor) }, "좌석 신청을 취소했습니다") },
+                    onCancel = { if (showsSelection()) act({ s, f -> MidnightApi.cancel(context, s, f) }, "좌석 신청을 취소했습니다") },
                 )
             }
         }
     }
+}
+
+/**
+ * 보이는 현황(loaded = 받을 때의 타임·요청한 층, shownFloor = 받은 현황의 층)이 지금 고른 타임·층의 것인지.
+ * 층을 고른 적 없으면(null) 서버 기본 층으로 받은 현황만, 골랐으면 실제로 보이는 층이 같을 때만 맞다고 봅니다 —
+ * 그래서 이미 보이는 층 칩을 다시 눌러도 좌석표가 흐려지지 않습니다(2026-12-02 점검).
+ */
+private fun midnightShowsSelection(loaded: Pair<Int, Int?>?, shownFloor: Int?, session: Int, floor: Int?): Boolean {
+    if (loaded == null || loaded.first != session) return false
+    return if (floor == null) loaded.second == null else floor == (shownFloor ?: loaded.second)
 }
 
 private fun openInBrowser(context: Context) {
@@ -629,6 +667,10 @@ private fun MidnightDashboardBody(
     d: MidnightDashboard,
     session: Int,
     floor: Int?,
+    shownSession: Int,
+    shownFloor: Int?,
+    stale: Boolean,
+    staleError: String?,
     busy: Boolean,
     onSession: (Int) -> Unit,
     onFloor: (Int) -> Unit,
@@ -646,10 +688,12 @@ private fun MidnightDashboardBody(
     }
     Spacer(Modifier.height(14.dp))
 
-    // 오늘의 신청 + 상태.
-    OneUiCard(Modifier.fillMaxWidth()) {
+    // 고른 타임·층의 현황이 오기 전엔 옛 현황을 흐리게 둡니다 — 비우면 화면이 튀고, 그대로 두면 새 것으로 착각합니다.
+    // 제목도 고른 값이 아니라 실제로 보이는 현황의 타임·층을 씁니다(2026-12-02 점검).
+    val dim by animateFloatAsState(if (stale) 0.45f else 1f, label = "midnightStale")
+    OneUiCard(Modifier.fillMaxWidth().alpha(dim)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("오늘의 신청 · ${session}타임", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("오늘의 신청 · ${shownSession}타임", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(
                 d.statusText,
                 style = MaterialTheme.typography.labelMedium,
@@ -675,23 +719,37 @@ private fun MidnightDashboardBody(
         )
         if (d.hasReservation) {
             Spacer(Modifier.height(12.dp))
-            val mustCancel2First = session == 1 && d.hasSession2Reservation
+            val mustCancel2First = shownSession == 1 && d.hasSession2Reservation
             OneUiButton(
                 text = if (mustCancel2First) "2타임 신청을 먼저 취소하세요" else "신청 취소",
                 onClick = onCancel,
                 style = OneUiButtonStyle.Neutral,
-                enabled = d.open && !mustCancel2First && !busy,
+                enabled = d.open && !mustCancel2First && !busy && !stale,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
     }
     Spacer(Modifier.height(16.dp))
 
-    Text("${d.floor ?: floor ?: ""}층 좌석", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("${shownFloor ?: ""}층 좌석", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        if (stale) {
+            Spacer(Modifier.width(10.dp))
+            if (staleError != null) {
+                Text(staleError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else {
+                OneUiLoading(size = 14.dp, stroke = 2.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("불러오는 중", style = MaterialTheme.typography.bodySmall, color = onPageVariantColor())
+            }
+        }
+    }
     Spacer(Modifier.height(4.dp))
-    Text(d.helpText, style = MaterialTheme.typography.bodySmall, color = onPageVariantColor())
-    Spacer(Modifier.height(10.dp))
-    MidnightSeatLayout(d.seats, onSeat)
+    Column(Modifier.alpha(dim)) {
+        Text(d.helpText, style = MaterialTheme.typography.bodySmall, color = onPageVariantColor())
+        Spacer(Modifier.height(10.dp))
+        MidnightSeatLayout(d.seats, onSeat)
+    }
     Spacer(Modifier.height(12.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         LegendDot(midnightSeatColors().free, "선택 가능")
@@ -903,10 +961,10 @@ object MidnightSchedule {
         if (first.session2Available) runCatching { MidnightApi.dashboard(context, 2, first.floor) }
     }
 
-    /** (Dev 탭) 오늘 심야 1타임 23:50–01:00 에 가짜 신청을 넣어 일정·Now Bar 표시를 확인합니다. 다음 동기화 때 실제 값으로 덮입니다. */
+    /** (Dev 탭) 오늘 심야 1타임 23:50–01:30 에 가짜 신청을 넣어 일정·Now Bar 표시를 확인합니다. 다음 동기화 때 실제 값으로 덮입니다. */
     fun injectTest(context: Context) {
         val map = load(context)
-        map[PlanStore.today()] = listOf(Timetable.MidnightBooking(1, 23 * 60 + 50, 25 * 60, "3층 5번"))
+        map[PlanStore.today()] = listOf(Timetable.MidnightBooking(1, 23 * 60 + 50, 25 * 60 + 30, "3층 5번"))
         save(context, map)
         revision++
     }

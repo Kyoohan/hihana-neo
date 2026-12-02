@@ -108,6 +108,9 @@ struct MidnightView: View {
     @State private var session: Int
     @State private var floor: Int?
     @State private var data: MidnightDashboard?
+    /// data 가 어느 (타임, 요청한 층)으로 받은 현황인지. 타임·층을 바꾸면 새 현황이 올 때까지 옛 좌석표가 남는데,
+    /// 그 사이 좌석을 누르면 옛 좌석표로 판단한 신청·취소가 새 타임·층으로 나갔습니다(2026-12-02 점검).
+    @State private var loaded: (session: Int, floor: Int?)?
     @State private var loading = false
     @State private var error: String?
     @State private var busy = false
@@ -176,27 +179,53 @@ struct MidnightView: View {
 
     private func load() async {
         guard loggedIn else { return }
+        let want = (session: session, floor: floor)
         loading = true
         error = nil
         do {
-            do { data = try await MidnightAPI.dashboard(session: session, floor: floor, model: model) }
-            catch let e as MidnightError where session == 2 && e.message.range(of: "2타임|고사기간", options: .regularExpression) != nil {
+            // 같은 타임·층 새로고침이면 옛 좌석표를 비우지 않고 그대로 두었다가 바꿔 끼웁니다(깜빡임 없음).
+            // 타임·층을 바꿔 이 작업이 취소됐으면 늦게 온 옛 응답·취소 오류를 화면에 쓰지 않습니다(2026-12-02 점검).
+            do {
+                let d = try await MidnightAPI.dashboard(session: want.session, floor: want.floor, model: model)
+                guard !Task.isCancelled else { return }
+                data = d
+                loaded = want
+            } catch let e as MidnightError where want.session == 2 && e.message.range(of: "2타임|고사기간", options: .regularExpression) != nil {
                 // 2타임이 없는 날이면 사이트처럼 1타임으로.
                 session = 1
-                data = try await MidnightAPI.dashboard(session: 1, floor: floor, model: model)
+                let d = try await MidnightAPI.dashboard(session: 1, floor: want.floor, model: model)
+                guard !Task.isCancelled else { return }
+                data = d
+                loaded = (session: 1, floor: want.floor)
             }
         } catch {
+            guard !Task.isCancelled else { return }
             if (error as? MidnightError)?.loggedOut == true { loggedIn = false }
             self.error = error.localizedDescription
         }
         loading = false
     }
 
-    private func act(_ success: String, _ block: @escaping () async throws -> MidnightDashboard) {
+    /// 보이는 좌석표가 지금 고른 타임·층의 것인지. 층을 고른 적 없으면(nil) 서버 기본 층으로 받은 현황만,
+    /// 골랐으면 실제로 보이는 층이 같을 때만 맞다고 봅니다 — 이미 보이는 층을 다시 골라도 흐려지지 않게(2026-12-02 점검).
+    private var showsSelection: Bool {
+        guard let loaded, loaded.session == session else { return false }
+        guard let floor else { return loaded.floor == nil }
+        return floor == (data?.floor ?? loaded.floor)
+    }
+
+    // 요청은 누른 순간의 타임·층으로 보내고, 응답이 왔을 때 그사이 다른 타임·층을 골랐으면 그 응답을 화면에 쓰지 않고
+    // 지금 고른 쪽을 다시 받습니다 — 옛 타임 응답이 새 타임 좌석표 자리에 들어가지 않게(2026-12-02 점검).
+    private func act(_ success: String, _ block: @escaping (_ session: Int, _ floor: Int?) async throws -> MidnightDashboard) {
         guard !busy else { return }
         busy = true
+        let key = (session: session, floor: floor)
         Task {
-            do { data = try await block(); notice = success }
+            do {
+                let d = try await block(key.session, key.floor)
+                if session == key.session && floor == key.floor { data = d; loaded = key } else { reload += 1 }
+                notice = success
+            }
             catch {
                 if (error as? MidnightError)?.loggedOut == true { loggedIn = false }
                 notice = error.localizedDescription
@@ -208,6 +237,10 @@ struct MidnightView: View {
 
     @ViewBuilder private func dashboard(_ d: MidnightDashboard) -> some View {
         let currentFloor = floor ?? d.floor
+        // 고른 타임·층의 현황이 오기 전엔 옛 현황을 흐리게 두고 누름을 막습니다 — 비우면 화면이 튀고, 그대로 두면 새 것으로 착각합니다.
+        // 제목도 고른 값이 아니라 실제로 보이는 현황의 타임·층을 씁니다(2026-12-02 점검).
+        let stale = !showsSelection
+        let shownSession = loaded?.session ?? session
         Picker("타임", selection: $session) {
             Text("심야 1타임").tag(1)
             if d.session2Available { Text("심야 2타임").tag(2) }
@@ -222,7 +255,7 @@ struct MidnightView: View {
         // 오늘의 신청 + 상태.
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("오늘의 신청 · \(session)타임").font(.headline)
+                Text("오늘의 신청 · \(shownSession)타임").font(.headline)
                 Spacer()
                 Text(d.statusText).font(.caption).foregroundStyle(d.canApply ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             }
@@ -231,25 +264,44 @@ struct MidnightView: View {
             Text([d.date, d.sessionStart.map { "\($0)–\(d.sessionEnd ?? "")" }, d.room.map { "\($0)호" }, "불참 \(d.absenceCount)회", d.bannedUntil.map { "\($0)까지 제한" }]
                 .compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
             if d.hasReservation {
-                let mustCancel2First = session == 1 && d.hasSession2Reservation
+                let mustCancel2First = shownSession == 1 && d.hasSession2Reservation
                 Button(role: .destructive) {
-                    act("좌석 신청을 취소했습니다") { try await MidnightAPI.cancel(session: session, floor: floor, model: model) }
+                    guard showsSelection else { return }
+                    act("좌석 신청을 취소했습니다") { s, f in try await MidnightAPI.cancel(session: s, floor: f, model: model) }
                 } label: { Text(mustCancel2First ? "2타임 신청을 먼저 취소하세요" : "신청 취소").frame(maxWidth: .infinity) }
-                .buttonStyle(.bordered).disabled(!d.open || mustCancel2First || busy).padding(.top, 6)
+                .buttonStyle(.bordered).disabled(!d.open || mustCancel2First || busy || stale).padding(.top, 6)
             }
         }
         .padding(16)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .opacity(stale ? 0.45 : 1)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: stale)
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(d.floor ?? currentFloor ?? 0)층 좌석").font(.headline)
-            Text(d.helpText).font(.footnote).foregroundStyle(.secondary)
-            MidnightSeatLayout(seats: d.seats) { seat in
-                if seat.mine { act("\(seat.number)번 좌석 신청을 취소했습니다") { try await MidnightAPI.cancel(session: session, floor: floor, model: model) } }
-                else if seat.occupied { notice = "\(seat.number)번은 \(seat.applicantName ?? "다른 학생")이 신청했습니다" }
-                else if d.hasReservation { notice = "이미 \(d.reservationSeat ?? 0)번을 신청했습니다 — 먼저 취소해 주세요" }
-                else if !d.canApply { notice = d.helpText }
-                else { act("\(seat.number)번 좌석 신청이 완료되었습니다") { try await MidnightAPI.reserve(seat: seat.number, session: session, floor: floor, model: model) } }
+            HStack(spacing: 8) {
+                Text("\(d.floor ?? loaded?.floor ?? 0)층 좌석").font(.headline)
+                if stale {
+                    if let error, !loading {
+                        Text(error).font(.footnote).foregroundStyle(.red).lineLimit(1)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text("불러오는 중").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
             }
+            VStack(alignment: .leading, spacing: 10) {
+                Text(d.helpText).font(.footnote).foregroundStyle(.secondary)
+                MidnightSeatLayout(seats: d.seats) { seat in
+                    // 다른 타임·층 좌석표가 아직 남아 있으면 아무 요청도 보내지 않습니다(2026-12-02 점검).
+                    guard showsSelection else { return }
+                    if seat.mine { act("\(seat.number)번 좌석 신청을 취소했습니다") { s, f in try await MidnightAPI.cancel(session: s, floor: f, model: model) } }
+                    else if seat.occupied { notice = "\(seat.number)번은 \(seat.applicantName ?? "다른 학생")이 신청했습니다" }
+                    else if d.hasReservation { notice = "이미 \(d.reservationSeat ?? 0)번을 신청했습니다 — 먼저 취소해 주세요" }
+                    else if !d.canApply { notice = d.helpText }
+                    else { act("\(seat.number)번 좌석 신청이 완료되었습니다") { s, f in try await MidnightAPI.reserve(seat: seat.number, session: s, floor: f, model: model) } }
+                }
+            }
+            .opacity(stale ? 0.45 : 1)
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: stale)
             HStack(spacing: 14) {
                 legend(MidnightColors.free, "선택 가능")
                 legend(MidnightColors.taken, "신청 완료")

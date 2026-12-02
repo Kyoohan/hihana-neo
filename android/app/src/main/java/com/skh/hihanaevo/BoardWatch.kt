@@ -107,7 +107,12 @@ class BoardWatchReceiver : BroadcastReceiver() {
 
 class BoardWatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        // (2026-12-02) 서버 공지(push) 확인 — 5분마다 깨지만 서버엔 15분에 한 번까지(RemoteNoticeStore). 하이하나 로그인과 무관해
+        // 동기화 잠금(HanaSyncGate)보다 먼저 둡니다.
+        runCatching { RemoteNoticeStore.checkInBackground(applicationContext) }
         if (!HanaCredentialStore.hasCredentials(applicationContext) || HanaSyncGate.isSuspended(applicationContext)) return Result.success()
+        // (2026-12-02) 사용 중지 버전 — 5분마다 포털을 두드리지 않게 건너뜁니다(바로 위 공지 확인이 정책을 받아 풀리면 다시 돕니다).
+        if (VersionPolicy.blocked(applicationContext)) return Result.success()
         try {
             BoardWatch.check(applicationContext)
         } catch (_: HanaPortalException.LoginFailed) {

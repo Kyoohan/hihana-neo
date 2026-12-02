@@ -197,7 +197,8 @@ internal fun ClassroomTab(
     var streamTop by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val snapshot = state.snapshot
-    val now = remember(snapshot) { LocalDateTime.now() }
+    // 글·마감 시각은 서울 기준으로 받아 두므로 '지금'도 서울 — 폰 시간대가 달라도 마감 지남·D-day 가 맞게. (2026-12-02 점검)
+    val now = remember(snapshot) { LocalDateTime.now(PlanStore.seoulZone) }
     val posts = remember(snapshot, state.courseFilter) { snapshot?.posts.orEmpty().filter { state.courseFilter == null || it.courseId == state.courseFilter } }
     val todoAll = remember(posts, now) {
         posts.filter { it.kind == ClassroomKind.WORK && !it.submitted && (it.due == null || it.due.isAfter(now.minusDays(14))) }
@@ -730,7 +731,7 @@ fun ClassroomPostPane(
     underToolbar: Boolean = false,
 ) {
     val context = LocalContext.current
-    val now = remember { LocalDateTime.now() }
+    val now = remember { LocalDateTime.now(PlanStore.seoulZone) } // 글 시각과 같은 서울 기준 (2026-12-02 점검)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(horizontal = OneUi.PagePadding, vertical = 8.dp)) {
         // 공지는 클래스룸에 제목이 없습니다 — 목록·홈에선 첫 줄을 제목 자리에 두지만, 글 화면에선 첫 줄을 제목처럼 크게 빼지 않고
         // 글 전체를 본문으로 보여 줍니다(조 편성처럼 여러 줄이 같은 무게인 글에서 첫 줄만 제목처럼 보였습니다).
@@ -836,7 +837,7 @@ fun ClassroomSearchScreen(snapshot: ClassroomSnapshot?, onDismiss: () -> Unit, o
         }.take(50)
     }
     val readIds = remember(ClassroomReadStore.revision.intValue) { ClassroomReadStore.readIds(context) }
-    val now = remember(snapshot) { LocalDateTime.now() }
+    val now = remember(snapshot) { LocalDateTime.now(PlanStore.seoulZone) } // 글 시각과 같은 서울 기준 (2026-12-02 점검)
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     OneUiFullScreen(title = "클래스룸 검색", subtitle = "받아 둔 공지·과제·자료", onDismiss = onDismiss) { toolbar ->
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current

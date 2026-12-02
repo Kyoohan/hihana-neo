@@ -53,6 +53,9 @@ object HanaTimetableApi {
         paths.flatMap { path -> listOf(Candidate(path, "POST"), Candidate(path, "GET")) }
 
     suspend fun fetch(context: Context, date: LocalDate): TimetableWeek? = withContext(Dispatchers.IO) {
+        // (2026-12-02) 사용 중지 버전이면 웹뷰·페이지·JSON 후보 열두 개를 하나씩 실패시키지 않고 바로 멈춥니다 — 부르는 쪽
+        // (HanaTimetableSync.refresh)은 그냥 실패로 보고 받아 둔 시간표를 그대로 씁니다. 로그인 실패가 아니라 동기화 잠금도 걸리지 않습니다.
+        VersionPolicy.ensureAllowed(context)
         // 0) 페이지가 JS 로 표를 그리므로, 웹뷰로 렌더링한 DOM 의 표를 가장 먼저 읽습니다.
         val fromWebView = try {
             fetchFromWebView()

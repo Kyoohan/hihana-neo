@@ -44,8 +44,35 @@ final class RemoteNoticeTests: XCTestCase {
     }
 
     func testWithoutBelowShowsToEveryone() {
-        XCTAssertNotNil(RemoteNoticeStore.parse(notice(), today: today, version: "15.0"))
-        XCTAssertNil(RemoteNoticeStore.parse(notice(["to": "dev"]), today: today, version: "15.0"), "안드로이드 빌드 대상 공지는 아이폰에 띄우지 않습니다")
+        XCTAssertNotNil(RemoteNoticeStore.parse(notice(), today: today, version: "15.0", audience: .release))
+    }
+
+    /// 대상 빌드(2026-12-02) — 안드로이드와 같게: dev 는 개발만, public 은 정식만, 모르는 값은 띄우지 않음.
+    func testAudience() {
+        func shown(_ to: String, _ a: NoticeAudience) -> Bool {
+            RemoteNoticeStore.parse(notice(["to": to]), today: today, version: "15.0", audience: a) != nil
+        }
+        XCTAssertTrue(shown("dev", .dev)); XCTAssertFalse(shown("dev", .release))
+        XCTAssertFalse(shown("public", .dev)); XCTAssertTrue(shown("public", .release))
+        XCTAssertFalse(shown("beta", .dev)); XCTAssertFalse(shown("beta", .release))
+    }
+
+    func testOS() {
+        XCTAssertNil(RemoteNoticeStore.parse(notice(["os": "android"]), today: today, version: "15.0", audience: .release))
+        XCTAssertNotNil(RemoteNoticeStore.parse(notice(["os": "ios"]), today: today, version: "15.0", audience: .release))
+    }
+
+    /// action "update" 는 링크를 쓰지 않고 버튼 기본 글자가 '업데이트', 나머지 칸은 참일 때만 켜짐.
+    func testActionAndFlags() {
+        let n = RemoteNoticeStore.parse(notice(["action": "update", "link": "https://example.com", "urgent": true, "repeat": true, "push": true]),
+                                        today: today, version: "15.0", audience: .release)
+        XCTAssertEqual(n?.update, true)
+        XCTAssertNil(n?.link)
+        XCTAssertEqual(n?.button, "업데이트")
+        XCTAssertEqual(n?.urgent, true); XCTAssertEqual(n?.repeats, true); XCTAssertEqual(n?.push, true)
+        XCTAssertEqual(n?.displayTitle.hasPrefix("⚠︎"), true)
+        let plain = RemoteNoticeStore.parse(notice(["link": "https://example.com"]), today: today, version: "15.0", audience: .release)
+        XCTAssertEqual(plain?.update, false); XCTAssertEqual(plain?.button, "열기"); XCTAssertEqual(plain?.repeats, false)
     }
 
     /// 번호는 하나를 같이 쓰고 한쪽만 바뀐 버전은 건너뜀 — 안드로이드만 낸 15.3 뒤에 있는 아이폰 15.2 를 찾습니다.
@@ -62,5 +89,19 @@ final class RemoteNoticeTests: XCTestCase {
     func testNotesForThisPlatform() {
         let body = "아이패드 화면을 다듬었습니다.\n- [iOS] 잠금 화면 현황 배경\n- [안드로이드] 위젯 글자 크기\n- 공통 수정"
         XCTAssertEqual(AppUpdater.notesForThisPlatform(body), "아이패드 화면을 다듬었습니다.\n- 잠금 화면 현황 배경\n- 공통 수정")
+    }
+
+    /// 사용 중지 버전 판단(2026-12-02) — 숫자만 비교, 꼬리("-dev")는 떼고, 문구가 없으면 기본 문구.
+    func testVersionPolicyEvaluate() {
+        let below: [String: Any] = ["id": "x", "blockBelow": "16.0"]
+        XCTAssertEqual(VersionPolicy.evaluate(below, version: "15.5"), VersionPolicy.defaultMessage)
+        XCTAssertEqual(VersionPolicy.evaluate(below, version: "15.5-dev"), VersionPolicy.defaultMessage)
+        XCTAssertNil(VersionPolicy.evaluate(below, version: "16.0"))
+        XCTAssertNil(VersionPolicy.evaluate(below, version: "16.1"))
+        let list: [String: Any] = ["id": "x", "versions": ["15.4", "15.5"], "message": "15.5는 좌석 신청 오류로 중지했습니다"]
+        XCTAssertEqual(VersionPolicy.evaluate(list, version: "15.5"), "15.5는 좌석 신청 오류로 중지했습니다")
+        XCTAssertEqual(VersionPolicy.evaluate(list, version: "15.5.0"), "15.5는 좌석 신청 오류로 중지했습니다")
+        XCTAssertNil(VersionPolicy.evaluate(list, version: "15.6"))
+        XCTAssertNil(VersionPolicy.evaluate(["id": "x"], version: "15.5"))
     }
 }

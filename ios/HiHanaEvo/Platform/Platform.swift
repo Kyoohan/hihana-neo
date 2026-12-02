@@ -66,9 +66,19 @@ enum BoardNotify {
 
     static func toggle(_ c: BoardCategory) {
         var s = enabled
-        if s.contains(c) { s.remove(c) } else { s.insert(c); Notifier.requestPermission() }
+        if s.contains(c) { s.remove(c); setPrimed(c, false) } else { s.insert(c); Notifier.requestPermission() }
         SharedContainer.defaults.set(s.map(\.rawValue), forKey: key)
         BackgroundWork.scheduleRefresh()
+    }
+
+    /// 켠 뒤 지금 있는 글을 한 번 훑었는지 — 게시판마다 따로. 예전엔 '본 글' 목록 전체가 비었는지로만 갈라, 두 번째로 켠
+    /// 게시판은 기존 글이 한꺼번에(최대 3개) 알려졌습니다(2026-12-02 제보). 끄면 지워, 나중에 다시 켤 때도 조용히 시작합니다.
+    private static let primedKey = "board_notify.primed"
+    static func isPrimed(_ c: BoardCategory) -> Bool { (SharedContainer.defaults.array(forKey: primedKey) as? [Int] ?? []).contains(c.rawValue) }
+    static func setPrimed(_ c: BoardCategory, _ on: Bool) {
+        var list = Set(SharedContainer.defaults.array(forKey: primedKey) as? [Int] ?? [])
+        if on { list.insert(c.rawValue) } else { list.remove(c.rawValue) }
+        SharedContainer.defaults.set(Array(list), forKey: primedKey)
     }
 
     /// 이미 알린 글.
@@ -145,6 +155,16 @@ final class LiveSchedule {
     private(set) var enabled: Bool
     private init() { enabled = SharedContainer.defaults.bool(forKey: "live.enabled") }
 
+    /// (2026-12-02) 새로 설치한 사람은 실시간 활동을 켠 채로 시작합니다. 앱을 켤 때 맨 먼저 한 번 부릅니다.
+    /// 새 설치 = 값이 아직 없고, 투어·새 기능 안내를 본 기록도 없음. 이미 쓰던 사람은 값이 없어도 지금처럼 꺼진 채로 적어 둡니다
+    /// (업데이트만으로 갑자기 잠금 화면에 뜨지 않게). 한 번 적은 뒤에는 다시 보지 않습니다.
+    nonisolated static func seedDefault() {
+        let d = SharedContainer.defaults
+        guard d.object(forKey: "live.enabled") == nil else { return }
+        let fresh = d.object(forKey: "tour.version") == nil && d.object(forKey: "whats_new.seen") == nil
+        d.set(fresh, forKey: "live.enabled")
+    }
+
     func setEnabled(_ on: Bool, model: AppModel) {
         enabled = on
         SharedContainer.defaults.set(on, forKey: "live.enabled")
@@ -172,8 +192,20 @@ enum BackgroundWork {
     }
 
     /// 깨어났을 때 — 알리미·켠 게시판의 새 글을 보고, 아침이면 데일리 브리핑을 알립니다.
+    /// 앱 공지(push)도 함께 봅니다(2026-12-02) — 학교 계정과 상관없는 공지라 로그인 전이어도 보고, 포털 조회를 기다리지 않게
+    /// 나란히 돕니다(깨어 있는 시간이 짧아서). async let 이라 iOS 가 시간을 거둬 가며 run 을 취소하면 공지 확인도 같이 멈춥니다.
     @MainActor
     static func run() async {
+        async let notice: Void = RemoteNoticeStore.notifyInBackground()
+        // 사용 중지 버전 정책을 포털 조회보다 먼저(2026-12-02) — 관리자가 막은 직후 깨어난 때에도 이번 조회부터 멈추게.
+        // 공지와 같은 15분 간격·x-install 없음. 막혔으면 아래 조회는 PortalClient 가 보내기 전에 멈추고 받아 둔 자료가 그대로 남습니다.
+        await VersionPolicy.refresh()
+        await refreshPortal()
+        await notice
+    }
+
+    @MainActor
+    private static func refreshPortal() async {
         guard Credentials.hasAny else { return }
         if let alims = try? await AcademicRepository.alim(force: true) { Notifier.processAlims(alims) }
         for c in BoardNotify.enabled {
@@ -181,14 +213,27 @@ enum BackgroundWork {
             let seen = BoardNotify.seen()
             let fresh = posts.filter { $0.isNew && !seen.contains(BoardReadStore.key($0)) }
             BoardNotify.markSeen(posts.map(BoardReadStore.key))
-            // 처음 켠 게시판은 지금 있는 글을 알리지 않습니다.
-            if seen.isEmpty { continue }
+            // 처음 켠 게시판은 지금 있는 글을 알리지 않습니다 — 게시판마다.
+            if !BoardNotify.isPrimed(c) { BoardNotify.setPrimed(c, true); continue }
             for p in fresh.prefix(3) {
                 let content = UNMutableNotificationContent()
                 content.title = c.label
                 content.body = PostSummarizer.shared.line(p.url) ?? p.title
                 content.userInfo = ["open": "post", "url": p.url, "board": c.rawValue]
                 try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "post-\(BoardReadStore.key(p))", content: content, trigger: nil))
+            }
+            // 넷째 글부터는 한 알림으로 묶습니다(2026-12-02 점검) — 위에서 받은 글을 모두 '본 글'로 적으므로, 예전엔 새 글이 5개면
+            // 2개는 알림 없이 묻혔습니다. 안드로이드 BoardNotifier 처럼 'n건' 제목 + 글 제목 목록(넘치면 '외 n건'), 누르면 그 게시판 목록.
+            let rest = Array(fresh.dropFirst(3))
+            if let head = rest.first {
+                let content = UNMutableNotificationContent()
+                content.title = c.label
+                content.subtitle = "새 글 \(rest.count)건 더"
+                let lines = rest.prefix(5).map { $0.title.isEmpty ? "(제목 없음)" : $0.title }
+                content.body = (lines + (rest.count > 5 ? ["외 \(rest.count - 5)건"] : [])).joined(separator: "\n")
+                content.userInfo = ["open": "board", "board": c.rawValue]
+                // 묶음마다 다른 이름 — 아직 안 본 앞 묶음을 덮어쓰지 않게(낱개 글 알림의 이름 'post-…'는 그대로).
+                try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "post-more-\(BoardReadStore.key(head))", content: content, trigger: nil))
             }
         }
         // 외출·외박 승인·반려 — 기다리는 신청이 없어도 위젯의 외출 블록을 위해 받습니다(조회 한 번).
@@ -198,19 +243,33 @@ enum BackgroundWork {
     }
 
     /// 아침 브리핑 알림 — 평일 7:00, 주말 8:30. 그 시각에 맞춰 둔 알림을, 받아 둔 브리핑 내용으로 채웁니다.
+    ///
+    /// (2026-12-02 점검) 예전엔 그날 브리핑이 이미 만들어져 있을 때만 내용을 채워, 거의 늘 '오늘 일정과 이번 주에 챙길 것을
+    /// 확인하세요'라는 빈 문구가 갔고, 방학·귀가 기간처럼 수업도 챙길 일정도 없는 날에도 날마다 울렸습니다. 이제는
+    /// 1) 그날 만든 브리핑(AI)이 있으면 그 제목·본문, 없으면 AI 없이 기기에서 그날 재료로 추린 브리핑(MorningBrief.local — AI 를 끈
+    ///    때·AI 가 실패했을 때 쓰는 것과 같은 것)을 넣고,
+    /// 2) 안드로이드 MorningBrief.notifyMorning 과 같은 규칙으로 '중요 일정(highlights)도 없고 수업도 없는 날'은 걸지 않으며,
+    /// 3) 시간표·학사일정을 아직 못 받아 내용을 모를 때만 예전의 일반 문구로 겁니다(그때는 쉬는 날인지도 몰라 거르지 않음).
+    /// 앞날의 브리핑을 AI 로 미리 만들지는 않습니다 — 브리핑은 하루 한 장(current)만 두어 오늘 홈 카드가 지워지고, AI 사용량도 늘어서.
+    @MainActor
     static func scheduleMorningBrief() {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: (0..<7).map { "brief-\($0)" })
         guard MorningBrief.shared.notifyEnabled else { return }
         Notifier.requestPermission()
+        let model = AppModel.current
+        let extras = model?.agendaExtras
         let today = LocalDate.today()
         for i in 0..<7 {
             let day = today.adding(days: i)
-            let minutes = day.weekday >= 6 ? 8 * 60 + 30 : 7 * 60
-            let at = day.at(minutes: minutes)
+            let at = MorningBriefNotifier.time(for: day)
             guard at > Date() else { continue }
+            let made = MorningBrief.shared.current.flatMap { $0.date == day ? $0 : nil }
+            // 재료를 아는지 — nil 이면 아직 시간표·학사일정을 못 받은 것(모름).
+            let input = model?.briefInput(for: day, extras: extras)
+            let brief = made ?? input.map { MorningBrief.local(day, $0) }
+            if let model, let brief, input != nil, brief.highlights.isEmpty, !model.hasLessons(on: day) { continue }
             let content = UNMutableNotificationContent()
-            let brief = MorningBrief.shared.current.flatMap { $0.date == day ? $0 : nil }
             content.title = brief?.headline ?? "데일리 브리핑"
             content.body = brief?.body ?? "오늘 일정과 이번 주에 챙길 것을 확인하세요"
             content.subtitle = "데일리 브리핑"
@@ -221,10 +280,21 @@ enum BackgroundWork {
 }
 
 enum MorningBriefNotifier {
-    /// 아침 알림 시각 전에 깨어났으면 오늘 브리핑을 만들어 그 알림 내용을 채웁니다.
+    /// 그날 아침 알림 시각 — 평일 7:00(기상 직후), 주말 8:30(안드로이드 MorningBrief.timeFor 와 같음).
+    static func time(for day: LocalDate) -> Date { day.at(minutes: day.weekday >= 6 ? 8 * 60 + 30 : 7 * 60) }
+
+    /// 백그라운드 새로 고침 때 — 알림 내용을 지금 아는 것으로 다시 겁니다.
+    /// (2026-12-02 점검) 예전엔 다시 걸기만 하고 브리핑은 만들지 않아, 앱을 열지 않은 날엔 빈 문구가 갔습니다. 이제 오늘 알림 시각
+    /// 전에 깨어났으면 오늘 브리핑을 만들고(AI 를 부를지·얼마나 자주는 ensure 의 규칙 그대로 — 재료가 같으면 안 부르고, 바뀌어도 20분에
+    /// 한 번), 시각이 지난 뒤에 깨어난 때는 만들지 않습니다(알림은 이미 갔고, 홈 카드는 앱을 열 때 만듦 — 뒤에서 AI 를 덜 부르려고).
+    /// 다시 걸기는 아침만이 아니라 깰 때마다 — 받아 둔 학사일정으로 다음 날 알림 내용·쉬는 날 여부가 맞춰집니다(로컬 계산이라 가벼움).
     @MainActor
     static func notifyIfMorning() async {
-        guard MorningBrief.shared.notifyEnabled, briefMorning(Date()) else { return }
+        guard MorningBrief.shared.notifyEnabled else { return }
+        let today = LocalDate.today()
+        if Date() < time(for: today), let model = AppModel.current, let input = model.briefInput(for: today) {
+            await MorningBrief.shared.ensure(today: today, input: input)
+        }
         BackgroundWork.scheduleMorningBrief()
     }
 }

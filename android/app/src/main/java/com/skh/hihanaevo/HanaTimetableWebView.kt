@@ -96,6 +96,8 @@ object HanaTimetableWebView {
      * 동시 호출을 Mutex 로 직렬화해 한 WebView 를 안전하게 재사용합니다.
      */
     suspend fun loadHtml(): String? {
+        // (2026-12-02) 사용 중지 버전이면 숨은 웹뷰로 포털 시간표 페이지를 열지 않습니다(쿠키를 심어 로그인된 채로 여는 길이라).
+        if (VersionPolicy.blocked()) return null
         val view = awaitHost() ?: run {
             Log.d(TAG, "웹뷰 호스트가 없어 렌더 DOM 조회를 건너뜁니다")
             return null

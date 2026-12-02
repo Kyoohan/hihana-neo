@@ -345,8 +345,9 @@ struct OutingHistoryView: View {
     @State private var page = 1
     @State private var loading = true
     @State private var error: String?
-    @State private var expanded: Int?
-    @State private var details: [Int: Result<OutingDetail, Error>] = [:]
+    // (2026-12-02 점검) 펼침·상세는 osmNo 대신 rowKey 로 — osmNo 가 0 인 행들이 한꺼번에 펼쳐지거나 상세를 나눠 쓰지 않게.
+    @State private var expanded: String?
+    @State private var details: [String: Result<OutingDetail, Error>] = [:]
     @State private var editing: OutingEdit?
     @State private var cancelling: OutingRow?
     @State private var sending = false
@@ -362,8 +363,10 @@ struct OutingHistoryView: View {
             } else if rows.isEmpty {
                 ContentUnavailableView(filter == .all ? "외출·외박 신청이 없습니다" : "\(filter.label) 상태인 신청이 없습니다", systemImage: "figure.walk").listRowBackground(Color.clear)
             }
-            ForEach(rows) { row in
-                Section { card(row).materialRow() }
+            // (2026-12-02 점검) ForEach(rows) 는 OutingRow.id(= osmNo)로 구분하는데, osm_no 가 빠지면 모두 0 이라
+            // id 가 겹쳐 행이 엉뚱하게 그려집니다. 목록은 뒤에 붙이기만 하고 필터·새로고침 때 통째로 비우므로 위치로 구분합니다.
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                Section { card(row, key: Self.rowKey(i, row)).materialRow() }
             }
             if !rows.isEmpty && rows.count < total {
                 Button(loading ? "불러오는 중" : "더 보기 · \(total - rows.count)건 남음") { Task { await load(page + 1) } }.disabled(loading).materialRow()
@@ -393,8 +396,19 @@ struct OutingHistoryView: View {
         .alert(result?.title ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) { Button("확인") {} } message: { Text(result?.message ?? "") }
     }
 
-    private func card(_ row: OutingRow) -> some View {
-        let open = expanded == row.osmNo
+    /// (2026-12-02 점검) osmNo 가 있으면 그것으로, 0(포털이 osm_no 를 안 준 행)이면 목록 안 위치로 — 서로 겹칠 수 없게 접두어를 다르게.
+    private static func rowKey(_ index: Int, _ row: OutingRow) -> String {
+        row.osmNo != 0 ? "n\(row.osmNo)" : "i\(index)"
+    }
+
+    /// (2026-12-02 점검) 페이지 사이에 목록이 밀리면 다음 쪽이 앞 쪽 행을 다시 주므로, 이미 있는 osmNo(0 이 아닌 것)는 버립니다.
+    private static func merge(_ old: [OutingRow], _ new: [OutingRow]) -> [OutingRow] {
+        var seen = Set(old.map(\.osmNo))
+        return old + new.filter { $0.osmNo == 0 || seen.insert($0.osmNo).inserted }
+    }
+
+    private func card(_ row: OutingRow, key: String) -> some View {
+        let open = expanded == key
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 stateBadge(row)
@@ -415,7 +429,7 @@ struct OutingHistoryView: View {
             }
             if open {
                 Divider().padding(.vertical, 4)
-                switch details[row.osmNo] {
+                switch details[key] {
                 case nil:
                     HStack(spacing: 8) { ProgressView().controlSize(.small); Text("상세를 불러오는 중").font(.footnote).foregroundStyle(.secondary) }
                 case .failure(let e):
@@ -427,8 +441,9 @@ struct OutingHistoryView: View {
                         detailLine("복귀 확인", d.returnChecker)
                         detailLine("신청한 때", row.appliedAt.map(shortLabel))
                     }
-                    // 포털과 같은 조건 — 신청(2)이면서 개인 신청이면 수정·취소.
-                    if row.state == 2 && !row.group {
+                    // 포털과 같은 조건 — 신청(2)이면서 개인 신청이면 수정·취소. 번호(osm_no)가 없는 행은 어느 신청을 고칠지 몰라
+                    // 엉뚱한 번호(0)로 쓰기 요청이 나가지 않게 단추를 숨깁니다(2026-12-02 점검).
+                    if row.state == 2 && !row.group && row.osmNo != 0 {
                         HStack(spacing: 8) {
                             Button {
                                 if let o = row.plannedOut, let b = row.plannedBack { editing = OutingEdit(osmNo: row.osmNo, out: o, back: b, reason: row.reason ?? "", transport: d.transport) }
@@ -441,7 +456,7 @@ struct OutingHistoryView: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { toggle(row) }
+        .onTapGesture { toggle(row, key: key) }
     }
 
     private func stateBadge(_ row: OutingRow) -> some View {
@@ -463,13 +478,13 @@ struct OutingHistoryView: View {
         .font(.footnote)
     }
 
-    private func toggle(_ row: OutingRow) {
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { expanded = expanded == row.osmNo ? nil : row.osmNo }
-        guard expanded == row.osmNo, (try? details[row.osmNo]?.get()) == nil else { return }
-        details[row.osmNo] = nil
+    private func toggle(_ row: OutingRow, key: String) {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { expanded = expanded == key ? nil : key }
+        guard expanded == key, (try? details[key]?.get()) == nil else { return }
+        details[key] = nil
         Task {
-            do { details[row.osmNo] = .success(try await OutingAPI.detail(row)) }
-            catch { details[row.osmNo] = .failure(error) }
+            do { details[key] = .success(try await OutingAPI.detail(row)) }
+            catch { details[key] = .failure(error) }
         }
     }
 
@@ -480,7 +495,7 @@ struct OutingHistoryView: View {
             let r = try await OutingAPI.list(filter, page: next)
             // 기간·상태를 바꿔 이 작업이 취소됐으면 — 늦게 온 예전 결과·'취소됨' 오류로 새 목록을 덮지 않습니다.
             guard !Task.isCancelled else { return }
-            rows = next == 1 ? r.rows : rows + r.rows
+            rows = Self.merge(next == 1 ? [] : rows, r.rows)
             total = r.total
             page = next
         } catch {

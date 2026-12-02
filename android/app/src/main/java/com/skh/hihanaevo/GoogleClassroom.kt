@@ -442,7 +442,8 @@ object ClassroomStore {
 
     /** Dev 탭 전용 — 연결된 것처럼 보이는 샘플 스냅샷(과목 두 개, 공지·과제·자료)과 게시글 일정 두 건. */
     fun installSample(context: Context) {
-        val now = LocalDateTime.now()
+        // 실제 글 시각처럼 서울 기준으로 — 화면의 '지금'(서울)과 어긋나 마감·D-day 가 틀어지지 않게. (2026-12-02 점검)
+        val now = LocalDateTime.now(KST)
         val courses = listOf(
             ClassroomCourse("c1", "2학년 수학Ⅱ", "2-3", "https://classroom.google.com/"),
             ClassroomCourse("c2", "영어 독해와 작문", null, "https://classroom.google.com/"),
@@ -461,7 +462,7 @@ object ClassroomStore {
         ).sortedByDescending { it.updated }
         snapshot.value = ClassroomSnapshot(courses, posts, System.currentTimeMillis())
         sampleMode.value = true
-        val today = LocalDate.now()
+        val today = LocalDate.now(KST)
         BoardAgendaStore.record(
             context, "sample_1", "2학기 교내 수학경시대회 참가 신청 안내", "https://hi.hana.hs.kr/main/board/1/9001/view.do",
             listOf(

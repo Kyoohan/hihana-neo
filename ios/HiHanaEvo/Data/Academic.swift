@@ -161,7 +161,10 @@ enum AcademicAPI {
         do {
             let json = try await PortalClient.shared.authenticatedJSON(
                 path, params: params, referer: PortalClient.base + "/main/mypage_alert/received.do",
-                isValid: { $0.str("result") == "success" })
+                // (2026-12-02 점검) 로그인된 응답인지만 본다 — 세션 끊김({"result":"expired"}·로그인 HTML)은 authenticatedJSON 이
+                // 직접 잡아 다시 로그인한다. 예전처럼 success 가 아니면 다시 로그인하게 두면 포털이 진짜로 거절해도 같은 쓰기를
+                // 한 번 더 보내고, 또 실패하면 포털 사유 대신 "다시 로그인한 뒤에도 목록이 없는 응답"이 떴다. 성공 여부는 아래에서 한 번만.
+                isValid: { $0["result"] != nil })
             if json.str("result") == "success" { return nil }
             return json.str("resMsg") ?? json.str("result") ?? "응답 없음"
         } catch {

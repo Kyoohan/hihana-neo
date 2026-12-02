@@ -16,6 +16,8 @@
  *   실패하거나 키(KMA_SERVICE_KEY, 공공데이터포털 일반 인증키)가 없을 때만 통째로 대신 씁니다. 날씨는 WMO 코드로
  *   바꿔 보내 앱은 제공처를 몰라도 됩니다.
  *
+ * POST /feedback · GET /feedback — 앱의 '의견 보내기'를 받아 두고 관리자 앱이 읽습니다(feedback.ts).
+ *
  * POST /brief { date, classes, items } → { headline, body, highlights }
  *   아침 브리핑 — 오늘 수업과 앞으로 7일 일정 중 중요한 것(수행평가·시험·마감)을 AI 가 두세 문장으로 풀어 줍니다.
  *   사람마다 내용이 달라 KV 에 보관하지 않습니다(받은 일정은 답을 만든 뒤 버리고, 횟수만 셉니다).
@@ -27,6 +29,7 @@
  */
 
 import { bridge } from "./bridge";
+import { feedback } from "./feedback";
 import { opening } from "./opening";
 import { askClaude, BRIEF_MODEL, CLAUDE_IMAGE_TYPES, SUMMARY_MODEL, type ClaudeImageType } from "./claude";
 
@@ -41,6 +44,8 @@ export interface Env {
   ASSETS: Fetcher;
   /** Claude API 키 — `wrangler secret put ANTHROPIC_API_KEY`. 없으면 요약·브리핑도 예전처럼 Workers AI(Gemma)만 씁니다 (claude.ts). */
   ANTHROPIC_API_KEY?: string;
+  /** 받은 의견을 읽고 지우는 토큰 — '하이하나 관리자' 앱이 씁니다(feedback.ts). `wrangler secret put FEEDBACK_TOKEN`. */
+  FEEDBACK_TOKEN?: string;
 }
 
 /** Workers AI 모델 — 급식 특식 고르기, 그리고 Claude 가 없거나 실패했을 때 요약·브리핑을 대신 (claude.ts). */
@@ -120,11 +125,16 @@ export default {
     if (url.pathname === "/brief") return brief(req, env, ctx);
     if (url.pathname === "/menu") return menu(req, env, ctx);
     if (url.pathname === "/notice") {
-      // 공지를 묻는 김에 '오늘 쓴 사람'을 익명으로 셉니다 — 응답을 늦추지 않게 뒤에서.
+      if (req.method === "PUT" || req.method === "DELETE") return noticeAdmin(req, env);
+      // 공지를 묻는 김에 '오늘 쓴 사람'을 익명으로 셉니다 — 응답을 늦추지 않게 뒤에서. 앱의 백그라운드 확인은 x-install 을
+      // 붙이지 않아 세지 않습니다(앱을 연 사람만 — 2026-12-02).
       ctx.waitUntil(recordActive(req, env).catch((e) => console.error("active record failed", String(e))));
       return notice(env);
     }
+    if (url.pathname === "/policy") return policy(req, env);
     if (url.pathname === "/stats") return stats(req, env);
+    if (url.pathname === "/stats/detail") return statsDetail(req, env);
+    if (url.pathname === "/feedback" || url.pathname.startsWith("/feedback/")) return feedback(req, env, url, ctx);
     if (url.pathname !== "/summarize") return json({ error: "not_found" }, 404);
     if (req.method !== "POST") return json({ error: "method" }, 405);
     if (req.headers.get("x-app") !== "hihana-neo") return json({ error: "forbidden" }, 403);
@@ -411,6 +421,118 @@ function json(data: unknown, status = 200): Response {
 /** 앱 공지 팝업 한 건 — notice.mjs 가 KV 에 적습니다. 앱(RemoteNotice.kt)은 실행·복귀 때 읽어 처음 보는 id 면 한 번 띄웁니다. */
 const NOTICE_KEY = "notice:current";
 
+/**
+ * 공지 올리기·내리기 (2026-12-02) — '하이하나 관리자' 앱과 notice.mjs 가 씁니다. Authorization: Bearer FEEDBACK_TOKEN(받은 의견과 같은 토큰).
+ *   PUT  /notice { title, body?, os?, to?, below?, until?, action?, link?, button?, urgent?, repeat?, push? } → 저장한 공지
+ *   DELETE /notice → 내림
+ * 칸의 뜻(앱이 읽는 규칙):
+ *   os      "android" | "ios" — 한쪽에만. 15.x 이하 앱은 이 칸을 몰라 양쪽에 띄웁니다.
+ *   to      "dev" | "public" — 빌드 종류. 16.0 부터 아이폰도 이해합니다(그 전 아이폰은 to 가 있으면 아예 안 띄움).
+ *   below   "16.0" — 그 버전보다 낮은 앱에만.   until "YYYY-MM-DD" — 그날까지.
+ *   action  "update" — 버튼이 앱 안 업데이트를 엽니다. 15.x 이하 앱은 버튼 없이 글만.
+ *   link    https:// 주소 — action 이 없을 때만.   button 버튼 글자(기본 "업데이트"/"열기").
+ *   urgent  경고 색 제목, 바깥을 눌러 닫히지 않음.   repeat 닫아도 다음 날 다시(조건이 맞는 동안).
+ *   push    앱을 열지 않아도 백그라운드 확인 때 알림으로(안드로이드 5~30분, 아이폰은 iOS 가 깨울 때).
+ */
+async function noticeAdmin(req: Request, env: Env): Promise<Response> {
+  const auth = req.headers.get("authorization") ?? "";
+  const token = env.FEEDBACK_TOKEN;
+  const enc = (t: string) => crypto.subtle.digest("SHA-256", new TextEncoder().encode("n:" + t));
+  if (!token || !auth.startsWith("Bearer ")) return json({ error: "forbidden" }, 403);
+  const [a, b] = await Promise.all([enc(auth.slice(7)), enc(token)]);
+  const x = new Uint8Array(a), y = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  if (diff !== 0) return json({ error: "forbidden" }, 403);
+
+  if (req.method === "DELETE") {
+    await env.SUMMARIES.delete(NOTICE_KEY);
+    return json({ ok: true });
+  }
+  let o: Record<string, unknown>;
+  try {
+    o = await req.json();
+  } catch {
+    return json({ error: "bad_json" }, 400);
+  }
+  const str = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
+  const title = str(o.title, 80);
+  if (!title) return json({ error: "title" }, 400);
+  const notice: Record<string, unknown> = {
+    // 올린 시각이 곧 id — 같은 글을 다시 올려도 새 공지로 한 번 더 뜹니다.
+    id: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+    title,
+    body: str(o.body, 1200),
+  };
+  const os = str(o.os, 10);
+  if (os) { if (!["android", "ios"].includes(os)) return json({ error: "os" }, 400); notice.os = os; }
+  const to = str(o.to, 10);
+  if (to) { if (!["dev", "public"].includes(to)) return json({ error: "to" }, 400); notice.to = to; }
+  const below = str(o.below, 12);
+  if (below) { if (!/^\d+(\.\d+)*$/.test(below)) return json({ error: "below" }, 400); notice.below = below; }
+  const until = str(o.until, 10);
+  if (until) { if (!/^\d{4}-\d{2}-\d{2}$/.test(until)) return json({ error: "until" }, 400); notice.until = until; }
+  const action = str(o.action, 12);
+  if (action) { if (action !== "update") return json({ error: "action" }, 400); notice.action = action; }
+  const link = str(o.link, 500);
+  if (link && !action) { if (!link.startsWith("https://")) return json({ error: "link" }, 400); notice.link = link; }
+  const button = str(o.button, 20);
+  if (notice.action || notice.link) notice.button = button || (notice.action ? "업데이트" : "열기");
+  for (const k of ["urgent", "repeat", "push"]) if (o[k] === true) notice[k] = true;
+  await env.SUMMARIES.put(NOTICE_KEY, JSON.stringify(notice));
+  return json(notice);
+}
+
+/**
+ * 사용 중지 버전 (2026-12-02) — 위험한 버전(예: 계정을 잠글 수 있던 15.5 이하)의 포털 접속만 막습니다. 앱은 공지를 확인할 때
+ * 함께 읽어 기억해 두고, 해당하면 하이하나 포털로 가는 요청을 보내기 전에 멈추고 위에 '업데이트' 띠를 띄웁니다(16.0 부터).
+ *   GET /policy (x-app) → { blockBelow?, versions?, message?, id } 또는 204
+ *   PUT /policy { blockBelow?: "16.0", versions?: ["15.4","15.5"], message? } · DELETE /policy — 관리자 토큰(FEEDBACK_TOKEN)
+ * 버전은 숫자만 비교합니다("15.5-dev" 도 15.5). 사용자를 막는 기능은 없습니다 — 버전만.
+ */
+const POLICY_KEY = "policy:current";
+
+async function policy(req: Request, env: Env): Promise<Response> {
+  if (req.method === "GET") {
+    if (req.headers.get("x-app") !== "hihana-neo") return json({ error: "forbidden" }, 403);
+    const raw = await env.SUMMARIES.get(POLICY_KEY, { cacheTtl: 60 });
+    if (!raw) return new Response(null, { status: 204 });
+    return new Response(raw, { headers: { "content-type": "application/json; charset=utf-8" } });
+  }
+  const auth = req.headers.get("authorization") ?? "";
+  const token = env.FEEDBACK_TOKEN;
+  const enc = (t: string) => crypto.subtle.digest("SHA-256", new TextEncoder().encode("p:" + t));
+  if (!token || !auth.startsWith("Bearer ")) return json({ error: "forbidden" }, 403);
+  const [a, b] = await Promise.all([enc(auth.slice(7)), enc(token)]);
+  const x = new Uint8Array(a), y = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  if (diff !== 0) return json({ error: "forbidden" }, 403);
+  if (req.method === "DELETE") {
+    await env.SUMMARIES.delete(POLICY_KEY);
+    return json({ ok: true });
+  }
+  if (req.method !== "PUT") return json({ error: "method" }, 405);
+  let o: Record<string, unknown>;
+  try {
+    o = await req.json();
+  } catch {
+    return json({ error: "bad_json" }, 400);
+  }
+  const VERSION = /^\d+(\.\d+)*$/;
+  const out: Record<string, unknown> = { id: new Date().toISOString().replace(/\.\d+Z$/, "Z") };
+  const below = typeof o.blockBelow === "string" ? o.blockBelow.trim() : "";
+  if (below) { if (!VERSION.test(below)) return json({ error: "blockBelow" }, 400); out.blockBelow = below; }
+  const versions = Array.isArray(o.versions) ? o.versions.map((v) => String(v).trim()).filter(Boolean) : [];
+  if (versions.some((v) => !VERSION.test(v)) || versions.length > 50) return json({ error: "versions" }, 400);
+  if (versions.length) out.versions = [...new Set(versions)];
+  if (!out.blockBelow && !out.versions) return json({ error: "empty" }, 400);
+  const message = typeof o.message === "string" ? o.message.trim().slice(0, 300) : "";
+  if (message) out.message = message;
+  await env.SUMMARIES.put(POLICY_KEY, JSON.stringify(out));
+  return json(out);
+}
+
 async function notice(env: Env): Promise<Response> {
   // 몇 분 늦게 퍼져도 되는 것이라 KV 엣지 캐시 1분 — 모든 앱이 복귀 때마다 읽어도 KV 읽기 한도에 닿지 않게.
   const raw = await env.SUMMARIES.get(NOTICE_KEY, { cacheTtl: 60 });
@@ -423,7 +545,7 @@ async function notice(env: Env): Promise<Response> {
 /**
  * 하루·한 달에 앱을 연 사람 수(DAU·MAU) — 2026-11-29 사용자 요청. 앱이 처음 열 때 만든 무작위 번호(UUID, 이름·학번·계정과
  * 이어지지 않음)를 공지 요청에 실어 보내면, 그 번호를 한 번 더 뒤섞어(sha256 앞 20자) 날짜·달별 키로만 남깁니다.
- * 날짜 키는 8일(최근 7일 보기), 달 키는 40일 뒤 KV 가 지웁니다. 붙이는 건 앱 종류(android·ios)와 버전뿐(키 metadata).
+ * 날짜 키는 63일(관리자 앱의 주별 9주 보기 — 2026-12-02 에 8일에서 늘림), 달 키는 40일 뒤 KV 가 지웁니다. 붙이는 건 앱 종류(android·ios)와 버전뿐(키 metadata).
  * 같은 날 같은 번호는 한 번만 씁니다(먼저 읽어 보고) — KV 쓰기는 사람당 하루 한 번 안팎.
  */
 const INSTALL_ID = /^[0-9a-f-]{32,36}$/i;
@@ -445,7 +567,7 @@ async function recordActive(req: Request, env: Env): Promise<void> {
   const monthKey = `act:m:${now.slice(0, 7)}:${id}`;
   const [day, month] = await Promise.all([env.SUMMARIES.get(dayKey), env.SUMMARIES.get(monthKey)]);
   const writes: Promise<void>[] = [];
-  if (day === null) writes.push(env.SUMMARIES.put(dayKey, "1", { expirationTtl: 8 * 86_400, metadata: meta }));
+  if (day === null) writes.push(env.SUMMARIES.put(dayKey, "1", { expirationTtl: 63 * 86_400, metadata: meta }));
   if (month === null) writes.push(env.SUMMARIES.put(monthKey, "1", { expirationTtl: 40 * 86_400, metadata: meta }));
   await Promise.all(writes);
 }
@@ -483,6 +605,109 @@ async function stats(req: Request, env: Env): Promise<Response> {
     month: month.n,
     platforms: month.platforms,
     versions: month.versions,
+  });
+}
+
+/** 버전 문자열의 꼬리로 빌드 종류 — "15.6-dev" 개발, 그 밖은 정식. */
+function edition(v: string | undefined): "release" | "dev" | "unknown" {
+  if (!v) return "unknown";
+  if (v.endsWith("-dev")) return "dev";
+  return "release";
+}
+
+interface Breakdown { n: number; platform: Record<string, number>; version: Record<string, number>; edition: Record<string, number> }
+
+function emptyBreakdown(): Breakdown {
+  return { n: 0, platform: {}, version: {}, edition: {} };
+}
+
+function addTo(b: Breakdown, meta: { p?: string; v?: string } | undefined) {
+  b.n++;
+  const p = meta?.p ?? "unknown";
+  const v = meta?.v || "unknown";
+  const e = edition(meta?.v);
+  b.platform[p] = (b.platform[p] ?? 0) + 1;
+  b.version[v] = (b.version[v] ?? 0) + 1;
+  b.edition[e] = (b.edition[e] ?? 0) + 1;
+}
+
+/**
+ * GET /stats/detail → 관리자 앱의 그래프용 (2026-12-02). 날짜 키(act:d:<날짜>:<번호>)를 한 번에 모두 읽어 — 날짜마다 따로 읽으면
+ * KV 목록 조회(무료 하루 1,000번)를 금방 씁니다 — 날마다·주마다(월~일) OS·버전·빌드 종류(정식·개발)로 나눠 셉니다.
+ * 주의 사람 수는 그 주에 한 번이라도 연 서로 다른 앱 번호 수이고, 그 주에 버전이 바뀐 사람은 마지막 날 버전으로 셉니다.
+ *   { today, active7, active28, days: [{date, ...Breakdown}] (오래된 것부터 최근 42일), rolling: [{date, ...Breakdown}] (그날까지 7일 활성),
+ *     weeks: [{start, end, ...Breakdown}] (최근 9주), month: Breakdown }
+ */
+async function statsDetail(req: Request, env: Env): Promise<Response> {
+  if (req.headers.get("x-app") !== "hihana-neo") return json({ error: "forbidden" }, 403);
+  const today = kstNow().slice(0, 10);
+  const base = Date.parse(today);
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const dayList = Array.from({ length: 42 }, (_, i) => iso(base - (41 - i) * 86_400_000));
+  const byDay = new Map<string, Breakdown>(dayList.map((d) => [d, emptyBreakdown()]));
+  // 번호 → 날짜별 metadata (주별 중복 없이 세기).
+  const seen = new Map<string, { date: string; meta: { p?: string; v?: string } | undefined }[]>();
+  let cursor: string | undefined;
+  do {
+    const page: KVNamespaceListResult<{ p?: string; v?: string }, string> = await env.SUMMARIES.list<{ p?: string; v?: string }>({ prefix: "act:d:", cursor });
+    for (const k of page.keys) {
+      const [, , date, id] = k.name.split(":");
+      if (!date || !id) continue;
+      byDay.get(date) && addTo(byDay.get(date)!, k.metadata);
+      const list = seen.get(id) ?? [];
+      list.push({ date, meta: k.metadata });
+      seen.set(id, list);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  // 이번 주 월요일(서울 날짜 기준)부터 거꾸로 9주.
+  const dow = new Date(base).getUTCDay(); // 0=일
+  const monday = base - ((dow + 6) % 7) * 86_400_000;
+  const weeks = Array.from({ length: 9 }, (_, i) => {
+    const start = monday - (8 - i) * 7 * 86_400_000;
+    return { start: iso(start), end: iso(start + 6 * 86_400_000), b: emptyBreakdown() };
+  });
+  for (const entries of seen.values()) {
+    for (const w of weeks) {
+      const inWeek = entries.filter((e) => e.date >= w.start && e.date <= w.end).sort((a, b) => a.date.localeCompare(b.date));
+      if (inWeek.length) addTo(w.b, inWeek[inWeek.length - 1].meta);
+    }
+  }
+
+  // 이동 활성(2026-12-02 사용자 요청 — '일주일에 한 번만 써도 사용자'): 날마다 그날까지 최근 7일에 한 번이라도 연 서로 다른 번호.
+  // 그 기간에 버전이 바뀐 사람은 기간 안 마지막 날 버전으로. 최근 28일도 같은 방식(달이 바뀔 때 0 으로 떨어지지 않게).
+  const windowOf = (endIso: string, days: number) => {
+    const end = Date.parse(endIso);
+    const startIso = iso(end - (days - 1) * 86_400_000);
+    const b = emptyBreakdown();
+    for (const entries of seen.values()) {
+      let last: { date: string; meta: { p?: string; v?: string } | undefined } | undefined;
+      for (const e of entries) if (e.date >= startIso && e.date <= endIso && (!last || e.date > last.date)) last = e;
+      if (last) addTo(b, last.meta);
+    }
+    return b;
+  };
+  const rolling = dayList.map((date) => ({ date, ...windowOf(date, 7) }));
+  const active28 = windowOf(today, 28);
+
+  const monthPrefix = `act:m:${today.slice(0, 7)}:`;
+  const month = emptyBreakdown();
+  cursor = undefined;
+  do {
+    const page: KVNamespaceListResult<{ p?: string; v?: string }, string> = await env.SUMMARIES.list<{ p?: string; v?: string }>({ prefix: monthPrefix, cursor });
+    for (const k of page.keys) addTo(month, k.metadata);
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  return json({
+    today: byDay.get(today)?.n ?? 0,
+    active7: rolling[rolling.length - 1].n,
+    active28: active28.n,
+    days: dayList.map((date) => ({ date, ...byDay.get(date)! })),
+    rolling,
+    weeks: weeks.map((w) => ({ start: w.start, end: w.end, ...w.b })),
+    month,
   });
 }
 

@@ -98,6 +98,7 @@ internal fun AppInfoScreen(
     var showLicenses by remember { mutableStateOf(false) }
     var showLegal by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
+    var showFeedback by remember { mutableStateOf(false) }
     // 이스터 에그 — 로고를 빠르게 다섯 번 누르면 오프닝이 다시 뜨고, 끝에 H 로고가 이 버전 로고 속으로 스며듭니다.
     var logoTaps by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var lastTapAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
@@ -206,6 +207,22 @@ internal fun AppInfoScreen(
                     UpdateStatusLine(updateState)
                     Spacer(Modifier.height(20.dp))
                     UpdateActionButton(updateState, onCheckUpdate, onInstallUpdate)
+                    // 만든 사람·의견 보내기 — 아래 회색 알약을 다섯 개로 늘리면 무거워, 업데이트 단추 아래 작은 두 줄로(2026-12-02).
+                    // 이름은 본명 대신 GitHub 아이디(누르면 공개 저장소).
+                    Spacer(Modifier.height(28.dp))
+                    Text(
+                        "만든 사람 Kyoohan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Kyoohan/hihana-neo")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }.padding(4.dp),
+                    )
+                    Text(
+                        "의견 보내기",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.primary,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { showFeedback = true }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
                 }
 
                 // 아래: 회색 알약 세 개
@@ -252,6 +269,9 @@ internal fun AppInfoScreen(
     }
     if (showPrivacy) {
         PrivacyScreen(onDismiss = { showPrivacy = false })
+    }
+    if (showFeedback) {
+        FeedbackScreen(onDismiss = { showFeedback = false })
     }
 }
 

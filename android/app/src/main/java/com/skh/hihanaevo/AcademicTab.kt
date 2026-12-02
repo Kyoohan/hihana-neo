@@ -693,7 +693,11 @@ fun BoardDetailScreen(
     // 포털이 가끔 세션을 끊어 로그인 페이지로 튕기면(재현이 어려운 간헐적 문제), 한 번은 앱이 다시 로그인하고
     // 쿠키를 새로 심은 뒤 원래 글을 다시 읽어 스스로 복구합니다. 두 번째도 실패하면 로그인 페이지를 그대로 둡니다.
     var recoveredOnce by remember(url) { mutableStateOf(false) }
+    // (2026-12-02) 사용 중지 버전이면 세션 확인(자동 로그인)도, 쿠키를 심은 웹뷰도 만들지 않고 이유만 보여 줍니다. 열 때 한 번 정합니다
+    // — 보는 도중 정책이 바뀌어도 이미 연 화면을 갑자기 바꾸지 않습니다(다시 열면 새 판단).
+    val versionBlocked = remember(url) { VersionPolicy.blockedMessage(context) }
     LaunchedEffect(url) {
+        if (versionBlocked != null) return@LaunchedEffect
         HanaPortalClient.get().ensureLoggedIn(context)
         sessionReady = true
     }
@@ -711,13 +715,18 @@ fun BoardDetailScreen(
             OneUiTextButton(text = "브라우저로 열기", onClick = onOpenBrowser, color = MaterialTheme.colorScheme.primary)
         },
     ) { toolbar ->
-        if (failed) {
+        if (failed || versionBlocked != null) {
             Box(Modifier.padding(toolbar).padding(OneUi.PagePadding)) {
                 OneUiCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("게시글을 불러오지 못했습니다", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (versionBlocked != null) "이 버전에서는 하이하나를 열 수 없습니다" else "게시글을 불러오지 못했습니다",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (versionBlocked != null) MaterialTheme.colorScheme.error else Color.Unspecified,
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "포털 로그인 세션이 만료됐거나 페이지가 웹뷰를 막고 있을 수 있습니다.",
+                        versionBlocked ?: "포털 로그인 세션이 만료됐거나 페이지가 웹뷰를 막고 있을 수 있습니다.",
                         style = MaterialTheme.typography.bodySmall,
                         color = onPageVariantColor(),
                     )

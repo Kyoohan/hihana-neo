@@ -54,6 +54,15 @@ object OutingNotifier {
         return s.keys().asSequence().any { s.optInt(it) == APPLIED }
     }
 
+    /**
+     * 연결 해제·계정 바꾸기 때 기억한 신청 상태와 기준 시각을 지웁니다(알림 켜기·끄기는 그대로) (2026-12-02 점검).
+     * 남겨 두면 이전 학생의 '신청' 상태 때문에 5분 확인이 계속 돌고, 새 학생의 신청은 처음 보는 번호라 기준 시각 뒤에
+     * 낸 것으로 쳐서 이미 승인된 외출까지 '승인됨' 알림이 한꺼번에 뜰 수 있었습니다. 기준이 없으면 첫 확인은 기준만 잡습니다.
+     */
+    fun reset(context: Context) {
+        prefs(context).edit().remove(KEY_STATES).remove(KEY_BASELINE).apply()
+    }
+
     /** 새로 받은 내역 첫 쪽 — 바뀐 상태를 알리고 기억합니다. */
     fun process(context: Context, rows: List<OutingRow>) {
         val prefs = prefs(context)
@@ -68,7 +77,8 @@ object OutingNotifier {
         // 지금 첫 쪽에 있는 내 신청만 기억합니다(오래된 것은 저절로 빠짐).
         val next = JSONObject().apply { mine.forEach { put(it.osmNo.toString(), it.state) } }
         prefs.edit().putString(KEY_STATES, next.toString())
-            .apply { if (baseline == null) putString(KEY_BASELINE, LocalDateTime.now().toString()) }
+            // 기준 시각은 포털의 신청 시각(서울)과 견주므로 서울 기준으로 적습니다. (2026-12-02 점검)
+            .apply { if (baseline == null) putString(KEY_BASELINE, LocalDateTime.now(PlanStore.seoulZone).toString()) }
             .apply()
         if (isEnabled(context)) decided.forEach { notify(context, it) }
     }

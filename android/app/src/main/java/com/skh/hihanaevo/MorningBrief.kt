@@ -132,6 +132,16 @@ object MorningBrief {
         return current.value
     }
 
+    /**
+     * 연결 해제·계정 바꾸기 때 — 브리핑에는 이전 학생의 오늘 수업이 들어 있어 홈 카드에서 내립니다 (2026-12-02 점검).
+     * AI 켜기·알림 설정은 그대로 두고, 다음 [ensure] 가 지금 재료로 새로 만듭니다.
+     */
+    fun clear(context: Context) {
+        loaded = true
+        current.value = null
+        runCatching { File(context.applicationContext.filesDir, FILE).delete() }
+    }
+
     private fun save(context: Context, brief: Brief) {
         current.value = brief
         runCatching { File(context.filesDir, FILE).writeText(encode(brief).toString()) }.onFailure { Log.w(TAG, "cache write failed", it) }

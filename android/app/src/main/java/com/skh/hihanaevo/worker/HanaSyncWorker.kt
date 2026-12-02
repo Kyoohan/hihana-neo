@@ -15,6 +15,7 @@ import com.skh.hihanaevo.HanaSyncApplier
 import com.skh.hihanaevo.HanaSyncGate
 import com.skh.hihanaevo.HanaTimetableSync
 import com.skh.hihanaevo.PlanStore
+import com.skh.hihanaevo.RemoteNoticeStore
 import com.skh.hihanaevo.widget.HiHanaEvoWidget
 
 /**
@@ -32,8 +33,15 @@ class HanaSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // 실패해도 전날 캐시를 유지하고 동기화 자체는 계속 진행합니다.
         runCatching { HanaMealSync.refresh(applicationContext, today) }
 
+        // (2026-12-02) 서버 공지 중 push 공지를 알림으로 — 로그인과 무관해 계정 확인보다 먼저. 15분 제한·x-install 없음은
+        // RemoteNoticeStore 가 맡습니다(앱을 열지 않은 사람이 '오늘 쓴 사람'으로 세어지지 않게).
+        runCatching { RemoteNoticeStore.checkInBackground(applicationContext) }
+
         if (!HanaCredentialStore.hasCredentials(applicationContext)) return Result.success()
         if (HanaSyncGate.isSuspended(applicationContext)) return Result.success()
+        // (2026-12-02) 사용 중지 버전이면 포털 동기화를 통째로 건너뜁니다 — 요청은 인터셉터가 어차피 막지만, 알리미·게시판·외출을
+        // 하나씩 시도해 실패만 쌓지 않게. 위의 급식·공지(정책 갱신 포함)는 포털과 무관해 그대로 돕니다.
+        if (com.skh.hihanaevo.VersionPolicy.blocked(applicationContext)) return Result.success()
 
         return try {
             // 일반 조회 실패는 다음 단계에 영향을 주지 않지만, 로그인 실패는 즉시 중단해

@@ -144,6 +144,12 @@ object HanaLibraryApi {
         readTimeoutMs: Long? = null,
         /** 신청·취소·기기 등록처럼 본문에 다른 학생 정보가 없는 응답만 true — 좌석표는 길이만 남깁니다. */
         logBody: Boolean = false,
+        /**
+         * 신청·취소처럼 서버 상태를 바꾸는 요청이면 true (2026-12-02 점검). 이때는 '이 경로가 없다'가 분명한 응답(404·405)일
+         * 때만 다음 후보로 넘어갑니다. 보낸 뒤 연결이 끊기거나 JSON 이 아닌 오류 페이지가 온 경우엔 서버가 이미 처리했을 수
+         * 있어, 다른 후보 경로로 같은 신청을 또 보내면 두 번 반영될 수 있습니다 — 그대로 알리고 호출부가 좌석표로 확인합니다.
+         */
+        write: Boolean = false,
     ): JSONObject {
         var last: Exception? = null
         val paramText = params.joinToString("&") { "${it.first}=${it.second}" }
@@ -172,6 +178,11 @@ object HanaLibraryApi {
                         continue
                     }
                     Log.d(TAG, "$path HTTP ${raw.code} JSON 아님: ${raw.body.take(120).replace('\n', ' ')}")
+                    // (2026-12-02 점검) 신청·취소는 404·405(라우팅 안 됨 = 처리 전)만 '없는 경로'로 보고 다음 후보로 — 500 오류
+                    // 페이지 등은 처리 뒤일 수 있어 다른 경로로 다시 보내지 않습니다 (아래 catch 에서 그대로 던집니다).
+                    if (write && raw.code != 404 && raw.code != 405) {
+                        throw HanaPortalException.UnexpectedResponse("[$path] HTTP ${raw.code} · JSON 응답이 아닙니다")
+                    }
                     break
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     // 화면을 닫았거나 타임을 바꿔 취소된 것 — 다음 후보로 넘어가면 안 됩니다.
@@ -181,7 +192,10 @@ object HanaLibraryApi {
                     Log.d(TAG, "$path 응답 대기 시간 초과")
                     throw HanaPortalException.Timeout("[$path] ${e.message}")
                 } catch (e: java.io.IOException) {
-                    val beforeServer = e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.NoRouteToHostException
+                    // (2026-12-02 점검) suppressed 가 있으면 OkHttp 가 이미 한 번 보냈다가 끊겨 스스로 다시 연결하다 실패한 것 —
+                    // 첫 전송은 서버에 닿았을 수 있으므로 '닿기 전 실패'로 보지 않습니다.
+                    val beforeServer = (e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.NoRouteToHostException) &&
+                        e.suppressed.isEmpty()
                     if (beforeServer && networkRetries < 2) {
                         networkRetries++
                         kotlinx.coroutines.delay(300L * networkRetries)
@@ -189,10 +203,14 @@ object HanaLibraryApi {
                     }
                     last = e
                     Log.d(TAG, "$path 실패: ${e.message}")
+                    // (2026-12-02 점검) 신청·취소는 보낸 뒤 끊겼을 수 있으므로 다른 후보 경로로 넘기지 않고 그대로 알립니다.
+                    if (write) throw e
                     break
                 } catch (e: Exception) {
                     last = e
                     Log.d(TAG, "$path 실패: ${e.message}")
+                    // (2026-12-02 점검) 신청·취소는 처리 여부가 불분명한 실패에서 다른 후보 경로로 넘어가지 않습니다.
+                    if (write) throw e
                     break
                 }
             }
@@ -333,11 +351,11 @@ object HanaLibraryApi {
         val params = listOf("clrIdx" to seat.clrIdx.toString(), "srtIdx" to seat.srtIdx.toString(), "stIdxFull" to slotId)
         // 브라우저처럼 한 번만 보내고 길게 기다립니다 — 예약 오픈 직후엔 서버가 요청을 수십 초 붙들고 있다가 답합니다.
         // 기본 10초에서 끊어 버리면 실제로는 신청됐는데 앱은 실패로 보여주고, 사용자가 다시 눌러 서버를 더 밀어 넣습니다.
-        var json = firstJson(context, service.reservePaths, params, referer = BASE + service.applyPage, readTimeoutMs = APPLY_WAIT_MS, logBody = true)
+        var json = firstJson(context, service.reservePaths, params, referer = BASE + service.applyPage, readTimeoutMs = APPLY_WAIT_MS, logBody = true, write = true)
         if (json.optString("result") != "success" && json.optString("resMsg").contains("기기")) {
             Log.d(TAG, "device not registered here — registering and retrying")
             registerDevice(context, service)
-            json = firstJson(context, service.reservePaths, params, referer = BASE + service.applyPage, readTimeoutMs = APPLY_WAIT_MS, logBody = true)
+            json = firstJson(context, service.reservePaths, params, referer = BASE + service.applyPage, readTimeoutMs = APPLY_WAIT_MS, logBody = true, write = true)
         }
         val message = cleanMessage(json.optString("resMsg"))
         if (json.optString("result") != "success") {
@@ -349,7 +367,7 @@ object HanaLibraryApi {
     suspend fun cancel(context: Context, sreIdx: Int, service: SeatService = SeatService.LIBRARY): String = withContext(Dispatchers.IO) {
         val json = firstJson(
             context, listOf("/main/studyroom/study-cancel.json"), listOf("sreIdx" to sreIdx.toString()),
-            referer = BASE + service.applyPage, readTimeoutMs = APPLY_WAIT_MS, logBody = true,
+            referer = BASE + service.applyPage, readTimeoutMs = APPLY_WAIT_MS, logBody = true, write = true,
         )
         val message = cleanMessage(json.optString("resMsg"))
         if (json.optString("result") != "success") {

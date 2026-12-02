@@ -962,6 +962,8 @@ fun OneUiDialog(
     // 플랫폼 기본 폭 대신 창을 화면 전체로 잡고 안에서 직접 가운데 정렬합니다 — 일부 기기에서 왼쪽으로 쏠리던 문제.
     // 시스템 바 뒤까지 그려야 흐린 배경이 상태바·내비게이션 바 자리까지 이어집니다.
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    // (2026-12-02) 제목 색 — 급한 공지(RemoteNotice urgent)만 경고 색으로. 기본(Unspecified)은 예전처럼 본문 색을 따릅니다.
+    titleColor: Color = Color.Unspecified,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1032,7 +1034,7 @@ fun OneUiDialog(
         ) {
             Column {
                 Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = titleColor)
                     Spacer(Modifier.height(14.dp))
                     content()
                 }

@@ -200,8 +200,12 @@ object HanaAcademicApi {
      * 앱 안 읽음 표시는 따로(AlimReadStore) 남기므로 실패해도 화면은 읽음으로 둡니다.
      *
      * 응답이 success 일 때만 성공으로 봅니다 — 예전엔 어떤 JSON 이든 받아들여, 세션이 끊겨 포털이 실패 JSON 을 돌려줘도
-     * 다시 로그인하지 않고 조용히 넘어가 하이하나에선 계속 안 읽음이었습니다. 이제 success 가 아니면 한 번 로그인하고
-     * 다시 보냅니다. 돌려주는 값은 실패 사유(성공이면 null).
+     * 다시 로그인하지 않고 조용히 넘어가 하이하나에선 계속 안 읽음이었습니다. 돌려주는 값은 실패 사유(성공이면 null).
+     *
+     * (2026-12-02 점검) 세션 끊김({"result":"expired"}·로그인 HTML)은 이제 [HanaPortalClient.authenticatedJson] 이
+     * 직접 잡아 다시 로그인합니다. 그래서 isValid 는 "result 키가 있는 응답인지"만 봅니다 — 예전처럼 success 가 아니면
+     * 다시 로그인하게 두면, 포털이 진짜로 거절한 경우에도 같은 쓰기 요청을 한 번 더 보내고, 두 번째도 실패하면
+     * 포털 사유 대신 "다시 로그인한 뒤에도 목록이 없는 응답"이라는 엉뚱한 문구가 떴습니다.
      */
     suspend fun markAlimRead(context: Context, aimIdxs: List<String>): String? {
         if (aimIdxs.isEmpty()) return null
@@ -216,7 +220,8 @@ object HanaAcademicApi {
         val json = HanaPortalClient.get().authenticatedJson(
             context, path, params,
             referer = "https://hi.hana.hs.kr/main/mypage_alert/received.do",
-            isValid = { it.optString("result") == "success" },
+            // (2026-12-02 점검) 로그인된 응답인지만 — 성공 여부는 아래에서 한 번만 보고, 실패면 다시 보내지 않고 포털 사유를 돌려줍니다.
+            isValid = { it.has("result") },
         )
         // 포털이 돌려준 결과와 남은 안 읽음 수만 남깁니다(알리미 내용은 남기지 않음).
         android.util.Log.i("AlimRead", "$path → result=${json.optString("result")} unread=${json.optString("unreadCount")} msg=${json.optString("resMsg")}")
@@ -889,6 +894,36 @@ private object ScheduleVariantStore {
 
 // MARK: - 알림 (알리미)
 
+/**
+ * 순서 있는 키 목록을 SharedPreferences 한 칸에 둡니다 — 오래된 것부터 최근 것 순으로 줄바꿈으로 이은 문자열.
+ *
+ * (2026-12-02 점검) 예전엔 getStringSet 으로 저장했는데, 이 집합은 순서가 없어 `toList().takeLast(n)` 으로 자르면
+ * 가장 오래된 키가 아니라 아무 키나 빠졌습니다. 아직 목록 첫 쪽에 떠 있는 글의 키가 빠지면 그 글이 다시 새 글로
+ * 알림이 갔습니다. 이제 순서를 지키고, [touch] 로 지금 목록에 있는 키를 매번 맨 뒤로 옮겨 잘릴 때도 살아남게 합니다.
+ *
+ * 예전 집합 값은 처음 읽을 때 번호(마지막 ':' 뒤 숫자) 순으로 정렬해 그대로 이어받습니다 — 번호가 클수록 나중 글이라는
+ * 가정(추측: 포털 번호가 시간 순으로 올라감)으로 순서만 어림잡을 뿐, 키를 하나도 버리지 않으므로 옮기면서
+ * 옛 글 알림이 다시 쏟아지지 않습니다. 같은 키 이름에 문자열로 덮어써 이전 집합 값은 그 자리에서 없어집니다.
+ */
+internal object OrderedKeyList {
+
+    fun read(prefs: android.content.SharedPreferences, key: String): List<String> =
+        when (val raw = prefs.all[key]) {
+            is String -> raw.split('\n').filter { it.isNotEmpty() }
+            is Set<*> -> raw.filterIsInstance<String>().sortedWith(compareBy<String>({ legacyOrder(it) }, { it }))
+            else -> emptyList()
+        }
+
+    /** [touched] 를 목록 맨 뒤(가장 최근)로 옮겨 붙이고, 앞(오래된 쪽)부터 잘라 [max] 개만 남깁니다. */
+    fun touch(prefs: android.content.SharedPreferences, key: String, touched: Collection<String>, max: Int) {
+        val moved = LinkedHashSet(touched)
+        val list = read(prefs, key).filterNot { it in moved } + moved
+        prefs.edit().putString(key, list.takeLast(max).joinToString("\n")).apply()
+    }
+
+    private fun legacyOrder(key: String): Long = key.substringAfterLast(':').toLongOrNull() ?: Long.MIN_VALUE
+}
+
 /** 이미 알림을 띄운 att_idx 를 저장해 새 글에만 알림이 가게 합니다. */
 object AlimSeenStore {
 
@@ -899,11 +934,14 @@ object AlimSeenStore {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun seen(context: Context): Set<String> = prefs(context).getStringSet(KEY_IDS, emptySet()).orEmpty()
+    fun seen(context: Context): Set<String> = OrderedKeyList.read(prefs(context), KEY_IDS).toSet()
 
+    /**
+     * (2026-12-02 점검) 순서 있는 목록으로 저장해 가장 오래된 번호부터 잘리게 합니다([OrderedKeyList]).
+     * 호출부는 지금 받은 목록의 번호를 모두 넘겨, 아직 목록에 떠 있는 번호가 잘려 나가 다시 알림이 가지 않게 합니다.
+     */
     fun markSeen(context: Context, ids: Collection<String>) {
-        val merged = (seen(context) + ids).toList().takeLast(MAX_KEEP).toSet()
-        prefs(context).edit().putStringSet(KEY_IDS, merged).apply()
+        OrderedKeyList.touch(prefs(context), KEY_IDS, ids, MAX_KEEP)
     }
 }
 
@@ -1032,7 +1070,9 @@ object AlimNotifier {
                 .build()
             manager.notify(alim.id.hashCode(), notification)
         }
-        AlimSeenStore.markSeen(context, fresh.map { it.id })
+        // (2026-12-02 점검) 새로 알린 것만이 아니라 지금 받은 목록 전부를 '최근'으로 옮깁니다 — 아직 목록에 있는
+        // 번호가 500개 한도에서 잘려 같은 알리미가 다시 알림으로 오지 않게. 나머지는 이미 알렸거나 읽은 것이라 원래도 알리지 않습니다.
+        AlimSeenStore.markSeen(context, alims.map { it.id })
     }
 }
 

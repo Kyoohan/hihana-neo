@@ -92,7 +92,11 @@ enum HanaLibraryAPI {
     }
 
     /// 후보 경로를 차례로 POST 해 처음으로 JSON 을 주는 응답 — 과부하 때의 빈 본문은 같은 경로를 짧게 몇 번 더.
-    private static func firstJSON(_ paths: [String], _ params: [(String, String)], referer: String, timeout: TimeInterval? = nil) async throws -> [String: Any] {
+    /// `write`(신청·취소)는 '이 경로가 없다'가 분명한 응답(404·405)일 때만 다음 후보로 넘어갑니다 (2026-12-02 점검) — 보낸 뒤
+    /// 연결이 끊기거나 JSON 아닌 오류 페이지가 오면 서버가 이미 처리했을 수 있어, 다른 경로로 또 보내면 두 번 반영될 수 있습니다.
+    /// 그대로 던지고 화면이 좌석표로 확인합니다.
+    private static func firstJSON(_ paths: [String], _ params: [(String, String)], referer: String, timeout: TimeInterval? = nil,
+                                  write: Bool = false) async throws -> [String: Any] {
         var last: Error?
         for path in paths {
             var attempt = 0, transientHere = false, networkRetries = 0
@@ -107,10 +111,14 @@ enum HanaLibraryAPI {
                         try await Task.sleep(for: .milliseconds(200 + 150 * attempt))
                         continue
                     }
+                    // (2026-12-02 점검) 신청·취소는 404·405(라우팅 안 됨 = 처리 전)만 '없는 경로'로 보고 다음 후보로.
+                    if write && raw.code != 404 && raw.code != 405 { throw PortalError.unexpected("[\(path)] HTTP \(raw.code) · JSON 응답이 아닙니다") }
                     break
                 } catch let e as PortalError {
                     // 기다리는 동안 답이 없었음 — 다시 보내지 않고 호출부가 좌석표로 확인합니다.
                     if case .timeout = e { throw e }
+                    // (2026-12-02 점검) 신청·취소는 처리 여부가 불분명한 실패에서 다른 후보 경로로 넘어가지 않습니다.
+                    if write { throw e }
                     last = e
                     break
                 } catch let e as URLError where [.cannotFindHost, .cannotConnectToHost, .notConnectedToInternet, .dnsLookupFailed].contains(e.code) && networkRetries < 2 {
@@ -118,6 +126,8 @@ enum HanaLibraryAPI {
                     networkRetries += 1
                     try await Task.sleep(for: .milliseconds(300 * networkRetries))
                 } catch {
+                    // (2026-12-02 점검) .networkConnectionLost 등 보낸 뒤 끊긴 경우 — 신청·취소는 다른 경로로 또 보내지 않습니다.
+                    if write { throw error }
                     last = error
                     break
                 }
@@ -194,10 +204,10 @@ enum HanaLibraryAPI {
     static func reserve(_ seat: LibrarySeat, slotId: String, service: SeatService) async throws -> String {
         let params = [("clrIdx", "\(seat.clrIdx)"), ("srtIdx", "\(seat.srtIdx)"), ("stIdxFull", slotId)]
         let referer = PortalClient.base + service.applyPage
-        var json = try await firstJSON(service.reservePaths, params, referer: referer, timeout: applyWait)
+        var json = try await firstJSON(service.reservePaths, params, referer: referer, timeout: applyWait, write: true)
         if json.str("result") != "success", json.str("resMsg")?.contains("기기") == true {
             try await registerDevice(service)
-            json = try await firstJSON(service.reservePaths, params, referer: referer, timeout: applyWait)
+            json = try await firstJSON(service.reservePaths, params, referer: referer, timeout: applyWait, write: true)
         }
         let message = clean(json.str("resMsg"))
         guard json.str("result") == "success" else { throw PortalError.rejected(message ?? "신청하지 못했습니다") }
@@ -205,7 +215,7 @@ enum HanaLibraryAPI {
     }
 
     static func cancel(_ sreIdx: Int, service: SeatService) async throws -> String {
-        let json = try await firstJSON(["/main/studyroom/study-cancel.json"], [("sreIdx", "\(sreIdx)")], referer: PortalClient.base + service.applyPage, timeout: applyWait)
+        let json = try await firstJSON(["/main/studyroom/study-cancel.json"], [("sreIdx", "\(sreIdx)")], referer: PortalClient.base + service.applyPage, timeout: applyWait, write: true)
         let message = clean(json.str("resMsg"))
         guard json.str("result") == "success" else { throw PortalError.rejected(message ?? "취소하지 못했습니다") }
         return message ?? "취소되었습니다"

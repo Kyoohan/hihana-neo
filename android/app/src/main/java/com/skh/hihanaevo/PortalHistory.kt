@@ -3,6 +3,7 @@ package com.skh.hihanaevo
 import com.skh.hihanaevo.ui.OneUiFormCard
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyColumn
 import com.skh.hihanaevo.ui.onPageVariantColor
 import android.content.Context
@@ -444,6 +445,21 @@ private fun SeatHistoryRowView(row: SeatHistoryRow) {
 
 // MARK: - 외출외박 내역 화면
 
+/*
+ * (2026-12-02 점검) 외출 목록의 osmNo 는 optLong 이라 포털이 osm_no 를 빼거나 이름을 바꾸면 모든 행이 0 이 되고,
+ * 페이지 사이에 목록이 밀리면 2쪽이 1쪽의 행을 다시 줍니다. 그대로 LazyColumn 키로 쓰면 같은 키가 두 번 나와
+ * Compose 가 IllegalArgumentException("Key ... was already used")으로 앱을 죽입니다.
+ * - 이어 붙일 때 이미 있는 osmNo(0 이 아닌 것)는 버리고,
+ * - 0 인 행만 목록 안 위치로 키를 만듭니다(목록은 뒤에 붙이기만 하고 필터·새로고침 때 통째로 비우므로 위치가 안 바뀜).
+ * Long 키와 String 키는 서로 같을 수 없고, "chips"·"more" 와도 겹치지 않습니다.
+ */
+private fun mergeOutingRows(old: List<OutingRow>, new: List<OutingRow>): List<OutingRow> {
+    val seen = old.mapTo(HashSet()) { it.osmNo }
+    return old + new.filter { it.osmNo == 0L || seen.add(it.osmNo) }
+}
+
+private fun outingRowKey(index: Int, row: OutingRow): Any = if (row.osmNo != 0L) row.osmNo else "outing-noid-$index"
+
 /**
  * 외출외박 내역 — 상태 칩으로 거르고, 카드를 누르면 이동방법·승인 교사·복귀 확인 교사를 펼쳐 봅니다(상세는 처음 펼칠 때 받음).
  * 펼친 카드에서 신청(대기) 상태의 개인 신청은 수정·취소 — 포털 내역 화면과 같은 조건입니다.
@@ -459,8 +475,9 @@ fun OutingHistoryScreen(onDismiss: () -> Unit, onOpenPortal: () -> Unit, embedde
     var page by remember { mutableStateOf(1) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var expanded by remember { mutableStateOf<Long?>(null) }
-    val details = remember { mutableStateMapOf<Long, Result<OutingDetail>>() }
+    // (2026-12-02 점검) 펼침·상세도 osmNo 대신 행 키로 — osmNo 가 0 인 행들이 한꺼번에 펼쳐지거나 상세를 나눠 쓰지 않게.
+    var expanded by remember { mutableStateOf<Any?>(null) }
+    val details = remember { mutableStateMapOf<Any, Result<OutingDetail>>() }
     var reload by remember { mutableStateOf(0) }
     var editing by remember { mutableStateOf<OutingEdit?>(null) }
     var cancelling by remember { mutableStateOf<OutingRow?>(null) }
@@ -472,7 +489,8 @@ fun OutingHistoryScreen(onDismiss: () -> Unit, onOpenPortal: () -> Unit, embedde
         error = null
         try {
             val result = OutingApi.list(context, filter, nextPage)
-            rows = if (nextPage == 1) result.rows else rows + result.rows
+            // (2026-12-02 점검) 1쪽도 같은 함수로 — 한 쪽 안에서 osm_no 가 겹쳐 와도 키가 겹치지 않게.
+            rows = mergeOutingRows(if (nextPage == 1) emptyList() else rows, result.rows)
             total = result.total
             page = nextPage
         } catch (e: CancellationException) {
@@ -513,12 +531,13 @@ fun OutingHistoryScreen(onDismiss: () -> Unit, onOpenPortal: () -> Unit, embedde
                     HistoryStatus(loading, error, rows.isEmpty(), if (filter == OutingFilter.ALL) "외출·외박 신청이 없습니다" else "${filter.label} 상태인 신청이 없습니다")
                 }
             }
-            items(rows, key = { it.osmNo }) { row ->
-                val open = expanded == row.osmNo
+            itemsIndexed(rows, key = { i, row -> outingRowKey(i, row) }) { i, row ->
+                val rowKey = outingRowKey(i, row)
+                val open = expanded == rowKey
                 OutingCard(
                     row = row,
                     open = open,
-                    detail = details[row.osmNo],
+                    detail = details[rowKey],
                     onEdit = { d ->
                         if (row.plannedOut != null && row.plannedBack != null) {
                             editing = OutingEdit(row.osmNo, row.plannedOut, row.plannedBack, row.reason.orEmpty(), d.transport)
@@ -526,10 +545,10 @@ fun OutingHistoryScreen(onDismiss: () -> Unit, onOpenPortal: () -> Unit, embedde
                     },
                     onCancel = { cancelling = row },
                     onClick = {
-                        expanded = if (open) null else row.osmNo
-                        if (!open && details[row.osmNo]?.isSuccess != true) {
+                        expanded = if (open) null else rowKey
+                        if (!open && details[rowKey]?.isSuccess != true) {
                             scope.launch {
-                                details[row.osmNo] = try {
+                                details[rowKey] = try {
                                     Result.success(OutingApi.detail(context, row))
                                 } catch (e: CancellationException) {
                                     throw e
@@ -668,8 +687,9 @@ private fun OutingCard(
                         DetailLine("승인 교사", d.approver)
                         DetailLine("복귀 확인", d.returnChecker)
                         DetailLine("신청한 때", row.appliedAt?.shortLabel())
-                        // 포털과 같은 조건 — 신청(2)이면서 개인 신청이면 수정·취소.
-                        if (row.state == 2 && !row.group) {
+                        // 포털과 같은 조건 — 신청(2)이면서 개인 신청이면 수정·취소. 번호(osm_no)가 없는 행은 어느 신청을 고칠지 몰라
+                        // 엉뚱한 번호(0)로 쓰기 요청이 나가지 않게 단추를 숨깁니다(2026-12-02 점검).
+                        if (row.state == 2 && !row.group && row.osmNo != 0L) {
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OneUiButton(text = "수정", onClick = { onEdit(d) }, style = OneUiButtonStyle.Neutral, compact = true, modifier = Modifier.weight(1f))

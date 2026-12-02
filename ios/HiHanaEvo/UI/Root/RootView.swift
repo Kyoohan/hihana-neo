@@ -26,6 +26,8 @@ struct RootView: View {
     @State private var wasBackground = false
     /// 앱을 열 때 띄우는 창 하나 — 서버 공지(15분에 한 번까지 물어 처음 보는 것만) 또는 새 버전.
     @State private var prompt: AppPrompt?
+    /// 사용 중지 버전이면 그 문구 — 맨 위 띠(VersionBlockedBanner)를 띄웁니다(2026-12-02). 데모(스크린샷용)에서는 띄우지 않습니다.
+    @State private var versionBlocked: String? = CommandLine.arguments.contains("-demo") ? nil : VersionPolicy.blockedMessage()
     @Environment(\.openURL) private var openURL
     /// 처음 설치했으면 오프닝과 투어 — 첫 화면부터 덮어 홈이 먼저 비치지 않게. 데모(시뮬레이터 확인용)는 `-tour` 를 줄 때만.
     @State private var showTour = CommandLine.arguments.contains("-demo") ? CommandLine.arguments.contains("-tour") : TourStore.pending
@@ -38,6 +40,13 @@ struct RootView: View {
         }
         // 예전 시험 빌드가 받아 둔 오프닝 영상을 지웁니다(지금은 스트리밍만).
         .task { OpeningVideo.removeOldDownloads() }
+        // 사용 중지 버전 띠(2026-12-02) — 위에 덮지 않고 안전 영역으로 밀어 넣어, 아래 화면의 제목 막대·목록이 띠 밑에서 시작하게.
+        // 탭을 옮기거나 시트를 열어도 남도록 탭 바·사이드바를 감싼 맨 바깥에 둡니다(시트는 그 위에 뜨므로 시트 안에선 안 보임).
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let versionBlocked {
+                VersionBlockedBanner(message: versionBlocked).transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
         // 화면 전체 뒤에도 같은 배경 — 두 칸 화면에서 위 막대 뒤나 열 사이가 비면 검게 보이던 것.
         .background { PageBackdrop() }
         .sheet(item: $nav.sheet) { item in
@@ -70,17 +79,32 @@ struct RootView: View {
             // `-bg solid` 처럼 배경 방식을 바로 바꿔 봅니다.
             if let i = args.firstIndex(of: "-bg"), i + 1 < args.count, let style = Prefs.BackgroundStyle(rawValue: args[i + 1]) { prefs.backgroundStyle = style }
             #endif
+            // 정책을 먼저 받고 시작합니다(2026-12-02) — model.start 가 바로 포털을 동기화하므로, 관리자가 막은 뒤 처음 켤 때도
+            // 그 동기화부터 멈추게. 15분 안에 받았으면 서버에 묻지 않고, 실패해도(6초 제한) 예전 응답으로 판단하고 넘어갑니다.
+            await refreshVersionPolicy()
             await model.start()
             await checkPrompts()
         }
         .alert(prompt?.title ?? "", isPresented: Binding(get: { prompt != nil }, set: { if !$0 { dismissPrompt() } }), presenting: prompt) { p in
             switch p {
-            case .notice(let n):
-                if let link = n.link, let button = n.button {
-                    Button(button) { openURL(link); dismissPrompt() }
-                    Button("닫기", role: .cancel) { dismissPrompt() }
-                } else {
-                    Button("확인", role: .cancel) { dismissPrompt() }
+            case .notice(let n, let update):
+                // 업데이트 공지(2026-12-02) — 새 버전이 있으면 앱의 '새 버전' 창과 같은 '버튼 | 나중에'. 이미 최신이면 버튼 없이 '확인'만.
+                // 확인에 실패해 모를 때는 버튼을 두되, 누르면 한 번 더 확인하고 설치합니다(retryNoticeUpdate).
+                // 시스템 알림 창은 버튼을 눌러야만 닫혀(바깥을 눌러도 안 닫힘) urgent 공지도 따로 막을 것이 없습니다.
+                switch update {
+                case .ready(let u):
+                    Button(n.button ?? "업데이트") { AppUpdater.install(u); dismissPrompt() }
+                    Button("나중에", role: .cancel) { dismissPrompt() }
+                case .unknown:
+                    Button(n.button ?? "업데이트") { retryNoticeUpdate(); dismissPrompt() }
+                    Button("나중에", role: .cancel) { dismissPrompt() }
+                case .off, .upToDate:
+                    if let link = n.link, let button = n.button {
+                        Button(button) { openURL(link); dismissPrompt() }
+                        Button("닫기", role: .cancel) { dismissPrompt() }
+                    } else {
+                        Button("확인", role: .cancel) { dismissPrompt() }
+                    }
                 }
             case .update(let u):
                 Button("업데이트") { AppUpdater.install(u); dismissPrompt() }
@@ -96,23 +120,74 @@ struct RootView: View {
             // 돌아올 땐 background → inactive → active 로 두 번 바뀌어 'old == .background && new == .active' 는 맞지 않을 수 있습니다
             // — 백그라운드에 다녀왔는지를 따로 기억해 두고 active 가 될 때 새로 고칩니다.
             if new == .background { wasBackground = true }
-            if new == .active && wasBackground { wasBackground = false; Task { await model.resumed(); await checkPrompts() } }
+            if new == .active && wasBackground { wasBackground = false; Task { await refreshVersionPolicy(); await model.resumed(); await checkPrompts() } }
+            // 다녀오지 않은 복귀(제어 센터를 내림 등)에도 받아 둔 값으로 다시 봅니다 — 백그라운드 새로 고침이 새 정책을 받았거나 7일이 지났을 수 있어서(2026-12-02).
+            else if new == .active { applyVersionPolicy() }
             // 백그라운드로 갈 때마다 다음 새로 고침을 예약해 둡니다(iOS 가 정한 때에 깨웁니다).
             if new == .background { BackgroundWork.scheduleRefresh(); BackgroundWork.scheduleMorningBrief() }
         }
     }
 
+    /// 사용 중지 버전 정책을 (15분 간격으로) 받아 띠를 맞춥니다 — 앱 공지와 같은 시점(켤 때·복귀할 때), 익명 앱 번호는 보내지 않습니다(2026-12-02).
+    /// 공지 확인(checkPrompts) 안에 두지 않은 까닭: 그쪽은 투어 중·다른 창이 떠 있을 때 건너뛰고 model.start 뒤에야 돌아,
+    /// 처음 설치한 사람이 투어에서 로그인하거나 켜자마자 하는 동기화가 정책을 받기 전에 나가 버립니다.
+    private func refreshVersionPolicy() async {
+        guard !CommandLine.arguments.contains("-demo") else { return }
+        await VersionPolicy.refresh()
+        applyVersionPolicy()
+    }
+
+    private func applyVersionPolicy() {
+        guard !CommandLine.arguments.contains("-demo") else { return }
+        let m = VersionPolicy.blockedMessage()
+        if m != versionBlocked { withAnimation(.spring(duration: 0.35)) { versionBlocked = m } }
+    }
+
     /// 투어 중에는 띄우지 않습니다 — 투어를 마치고 다음에 펼칠 때. 공지가 먼저, 없으면 새 버전.
     private func checkPrompts() async {
         guard !showTour, prompt == nil, !CommandLine.arguments.contains("-demo") else { return }
-        if let n = await RemoteNoticeStore.pending() { prompt = .notice(n); return }
+        // iOS 가 백그라운드로 깨운 채 화면이 먼저 만들어졌으면(사용자가 열지 않음) 묻지 않습니다 — 공지 확인이 익명 번호(x-install)를 보내
+        // '오늘 연 사람'으로 세지므로(2026-12-02). 대신 돌아온 것으로 적어 두어, 실제로 앞에 올 때(active) 새로 고침과 함께 묻습니다.
+        guard UIApplication.shared.applicationState != .background else { wasBackground = true; return }
+        if let n = await RemoteNoticeStore.pending() {
+            var update = NoticeUpdate.off
+            if n.update { update = await noticeUpdate() }
+            RemoteNoticeStore.notePresented(n)
+            prompt = .notice(n, update)
+            return
+        }
         await AppUpdater.shared.check()
         if let u = AppUpdater.shared.prompt { prompt = .update(u) }
     }
 
+    /// 업데이트 공지를 띄우기 직전에 새 버전이 있는지 — 이 빌드의 업데이트 경로 그대로 바로 확인합니다(2026-12-02).
+    /// 6시간 간격은 무시(force):
+    /// 공지가 '업데이트하라'고 하는데 몇 시간 전 결과로 '최신'이라고 하면 안 되어서. 공지가 뜰 때만이라 묻는 횟수는 하루 몇 번 안팎입니다.
+    private func noticeUpdate() async -> NoticeUpdate {
+        let updater = AppUpdater.shared
+        await updater.check(force: true)
+        if let u = updater.available { return .ready(u) }
+        return updater.upToDate ? .upToDate : .unknown
+    }
+
+    /// 확인에 실패했던 업데이트 공지의 버튼 — 한 번 더 확인해 새 버전이 있으면 SideStore 로, 없으면 짧은 안내(2026-12-02).
+    private func retryNoticeUpdate() {
+        Task { @MainActor in
+            let updater = AppUpdater.shared
+            await updater.check(force: true)
+            if let u = updater.available { AppUpdater.install(u) }
+            else { Toast.show(updater.upToDate ? "최신 버전이 설치되어 있습니다" : "업데이트를 확인하지 못했습니다") }
+        }
+    }
+
     private func dismissPrompt() {
         switch prompt {
-        case .notice(let n): RemoteNoticeStore.markSeen(n.id)
+        case .notice(let n, let update):
+            // 이미 최신이라 버튼 없이 보인 업데이트 공지는 repeat 이어도 다시 띄우지 않습니다 — 업데이트할 것이 없는데 날마다 조르지 않게(2026-12-02).
+            RemoteNoticeStore.markSeen(n, forever: update == .upToDate)
+            // 공지로 이 버전을 이미 알렸으니, 바로 뒤에 같은 버전의 '새 버전' 창이 또 뜨지 않게 — '나중에'를 누른 것과 같게 적습니다.
+            // repeat 업데이트 공지는 다음 날 공지가 다시 알립니다.
+            if case .ready(let u) = update { AppUpdater.shared.dismiss(u) }
         case .update(let u): AppUpdater.shared.dismiss(u)
         case nil: break
         }
@@ -242,6 +317,62 @@ struct RootView: View {
     }
 }
 
+/// 사용 중지 버전 띠(2026-12-02) — 메일·사진 앱의 '오프라인'·'동기화 일시 정지' 막대처럼 맨 위에 얇게 붙어, 앱은 계속 쓰되 무엇이 멈췄는지 알립니다.
+/// 경고(주황) 삼각형 + 서버 문구 + 받아 둔 자료는 그대로라는 안내 + 업데이트 버튼. 닫기 버튼은 두지 않습니다 — 막힌 동안 늘 이유가 보여야
+/// 조회가 왜 안 되는지 헷갈리지 않아서.
+private struct VersionBlockedBanner: View {
+    let message: String
+    /// 확인 중 표시용 — @Observable 이라 checking 이 바뀌면 다시 그립니다. 저장 속성이 아닌 계산 속성이라 memberwise init 에 끼지 않습니다.
+    private var updater: AppUpdater { AppUpdater.shared }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.title3)
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                Text("학사시스템 연결을 멈췄습니다. 받아 둔 정보는 그대로 볼 수 있습니다.")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            Button(action: update) {
+                if updater.checking { ProgressView().controlSize(.small) } else { Text("업데이트") }
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .tint(.orange)
+            .disabled(updater.checking)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // 시스템 막대와 같은 재질에 주황을 옅게 — 사진 배경 위에서도 글자가 읽히게. 상태 표시줄 뒤까지 이어 칠합니다.
+        .background {
+            ZStack {
+                Rectangle().fill(.bar)
+                Color.orange.opacity(0.14)
+            }
+            .ignoresSafeArea(edges: .top)
+        }
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// 업데이트 공지 버튼(retryNoticeUpdate)과 같은 길 — 6시간 간격을 무시하고 바로 확인해 새 버전이 있으면 SideStore 로(없으면 릴리스 페이지).
+    /// 새 버전이 아직 없으면(관리자가 최신 버전을 막고 고친 판을 준비 중) 짧은 안내만 — 막힌 상태는 그대로 둡니다.
+    private func update() {
+        Task { @MainActor in
+            let updater = AppUpdater.shared
+            await updater.check(force: true)
+            if let u = updater.available { AppUpdater.install(u) }
+            else { Toast.show(updater.upToDate ? "아직 새 버전이 없습니다. 잠시 후 다시 확인해 주세요" : "업데이트를 확인하지 못했습니다") }
+        }
+    }
+}
+
 private struct ToastView: View {
     let text: String
     @Environment(\.palette) private var palette
@@ -281,19 +412,19 @@ final class WhatsNew {
 
 /// 앱을 열 때 뜨는 알림 창의 내용.
 enum AppPrompt: Equatable {
-    case notice(RemoteNotice)
+    case notice(RemoteNotice, NoticeUpdate)
     case update(AppUpdate)
 
     var title: String {
         switch self {
-        case .notice(let n): n.title
+        case .notice(let n, _): n.displayTitle
         case .update(let u): "새 버전 \(u.version)"
         }
     }
 
     var message: String {
         switch self {
-        case .notice(let n): return n.body
+        case .notice(let n, _): return n.body
         case .update(let u):
             // 릴리스 노트 첫 문장만 — 나머지는 설정 › HiHana Evo 정보 › 변경 사항에.
             let first = u.notes.split(separator: "\n").first.map(String.init) ?? ""
@@ -301,4 +432,16 @@ enum AppPrompt: Equatable {
                 .filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
     }
+}
+
+/// 업데이트 공지(action "update")의 버튼 상태 — 띄우기 직전에 확인한 결과(2026-12-02).
+enum NoticeUpdate: Equatable {
+    /// 업데이트 공지가 아님.
+    case off
+    /// 새 버전이 있음 — 버튼이 그 파일을 SideStore 로 넘깁니다.
+    case ready(AppUpdate)
+    /// 이미 최신 — 버튼 없이 '확인'만, 닫으면 repeat 이어도 다시 띄우지 않음.
+    case upToDate
+    /// 확인 실패(네트워크 등) — 버튼은 두고, 누를 때 다시 확인.
+    case unknown
 }

@@ -69,6 +69,21 @@ object LiveActivity {
 
     fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, false)
 
+    /**
+     * (2026-12-02) 새로 설치한 사람은 Now Bar 를 켠 채로 시작합니다 — 앱이 켜질 때 한 번.
+     * 새 설치 = 값이 아직 없고 설치 시각과 마지막 업데이트 시각이 같음. 이미 쓰던 사람이 업데이트하면 두 시각이 달라
+     * 지금처럼 꺼진 채로 적어 둡니다(업데이트만으로 갑자기 Now Bar 가 뜨지 않게). 한 번 적은 뒤에는 다시 보지 않습니다.
+     */
+    fun seedDefault(context: Context) {
+        val p = prefs(context)
+        if (p.contains(KEY_ENABLED)) return
+        val fresh = runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            info.firstInstallTime == info.lastUpdateTime
+        }.getOrDefault(false)
+        p.edit().putBoolean(KEY_ENABLED, fresh).apply()
+    }
+
     fun setEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ENABLED, enabled).remove(KEY_TEMP_UNTIL).apply()
         cancelTempOff(context)

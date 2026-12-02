@@ -72,6 +72,8 @@ enum Credentials {
     @discardableResult
     static func save(id: String, password: String) -> Bool {
         memory = (id, password)
+        // 새 계정이면 멈춰 둔 자동 로그인을 풉니다(PortalClient.blockedKey).
+        SharedContainer.defaults.removeObject(forKey: PortalClient.blockedKey)
         let ok = Keychain.set(id, for: "memId") && Keychain.set(password, for: "memPwd")
         if ok { memory = nil }
         return ok

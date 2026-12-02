@@ -267,7 +267,10 @@ struct SeatsView: View {
                 notice = "\(failure) — 확인하는 중이니 그대로 두거나 다른 자리를 눌러도 됩니다"
                 let before = map
                 await loadMap(quiet: true)
-                let after = map != before ? map?.seats.first { $0.cont == seat.cont } : nil
+                // 그사이 다른 타임을 골랐으면 다시 신청하지 않습니다 — 새 타임 좌석표의 같은 번호로 누르지도 않은 타임에 신청이
+                // 들어갈 수 있었습니다(2026-12-02 점검). 판정도 원래 타임 좌석표로만.
+                let after = (map != before && slotId == id) ? map?.seats.first { $0.cont == seat.cont } : nil
+                if slotId != id { notice = "\(failure) — 다른 타임으로 옮겨 \(seat.cont) 은 다시 신청하지 않았습니다" }
                 if after?.mine == true {
                     notice = "\(seat.cont) 신청이 실제로는 반영됐습니다"
                 } else if let after, after.available, !busy {
@@ -283,7 +286,8 @@ struct SeatsView: View {
             await loadMap(quiet: true)
             busy = false
             pendingText = nil
-            let after = map != before ? map?.seats.first { $0.cont == seat.cont } : nil
+            // 다른 타임으로 옮겼으면 새 타임 좌석표로 판정하지 않고 서버 문구대로.
+            let after = (map != before && slotId == id) ? map?.seats.first { $0.cont == seat.cont } : nil
             if let after {
                 if cancelling { notice = after.mine ? (failure ?? "\(seat.cont) 은 아직 내 자리입니다 — 다시 눌러 주세요") : (success ?? "\(seat.cont) 취소가 반영됐습니다") }
                 else if after.mine { notice = success ?? "\(seat.cont) 신청이 반영됐습니다" + (failure.map { " (서버 응답: \($0))" } ?? (timedOut ? " (응답은 늦었지만 좌석표에 반영)" : "")) }

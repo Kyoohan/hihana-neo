@@ -269,7 +269,7 @@ private struct FeaturesPage: View {
 private struct WidgetPage: View {
     var body: some View {
         Head(title: "홈 화면 위젯과 실시간 활동",
-             desc: "위젯에 지금 있어야 할 곳과 남은 시간이 보입니다. 식사 시간에는 그 끼니의 메뉴를 보여 주고, 실시간 활동을 켜면 잠금 화면과 Dynamic Island에도 나옵니다.") {
+             desc: "위젯에 지금 있어야 할 곳과 남은 시간이 보입니다. 식사 시간에는 그 끼니의 메뉴를 보여 주고, 실시간 활동은 처음부터 켜져 있어 잠금 화면과 Dynamic Island에도 나옵니다(설정 › 알림에서 끌 수 있음).") {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("면학 1타임", systemImage: "books.vertical.fill").font(.caption.weight(.semibold)).foregroundStyle(.orange)
@@ -350,7 +350,10 @@ final class LoginState {
     var password = ""
     var busy = false
     var error: String?
-    var canSubmit: Bool { !busy && !id.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty }
+    // (2026-12-02 점검) 보내는 값은 공백을 잘라내므로 검사도 잘라낸 값으로 합니다. 공백만 친 비밀번호로
+    // 빈 비밀번호가 전송돼 실패 1회가 쌓이면(포털은 5회 실패 시 잠금) 안 됩니다. 설정 로그인 시트·안드로이드(isNotBlank)와 같은 기준.
+    // submit() 은 맨 앞에서 canSubmit 을 다시 확인하므로 단추 외 경로로 불려도 여기서 막힙니다.
+    var canSubmit: Bool { !busy && !id.trimmingCharacters(in: .whitespaces).isEmpty && !password.trimmingCharacters(in: .whitespaces).isEmpty }
 
     func submit(model: AppModel, onSuccess: @escaping () -> Void) {
         guard canSubmit else { return }

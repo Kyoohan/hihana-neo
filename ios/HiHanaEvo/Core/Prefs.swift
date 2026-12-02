@@ -145,10 +145,39 @@ enum PlaceStore {
         var day = map[date.iso] ?? [:]
         day[slot.rawValue] = place?.storageValue
         map[date.iso] = day
-        // 지난 날은 사흘만 남깁니다(자정을 넘긴 심야면학 확인용).
+        JSONCache.write(trimmed(map), name)
+    }
+
+    /// 지난 날은 사흘만 남깁니다(자정을 넘긴 심야면학 확인용).
+    private static func trimmed(_ map: [String: [String: String]]) -> [String: [String: String]] {
         let keep = Set((-3...7).map { LocalDate.today().adding(days: $0).iso })
-        map = map.filter { keep.contains($0.key) }
-        JSONCache.write(map, name)
+        return map.filter { keep.contains($0.key) }
+    }
+
+    /// 포털 동기화가 넣은 값 — [날짜: [타임: 저장값]]. 다음 동기화에 없는 것만 지우려고 둡니다.
+    private static let portalName = "places_portal"
+
+    /// 포털 동기화 결과를 한 번에 씁니다. 지난번 동기화가 넣었는데 이번엔 없는 타임은, 지금 값이 그때 넣은 값 그대로일 때만
+    /// 지웁니다(그 사이 직접 고른 위치는 둠). [removeMissing] 이 false 면(일부 조회 실패) 지우지 않고 덮어쓰기만.
+    static func applyPortal(_ fresh: [PlanSlot: StudyPlace], date: LocalDate, removeMissing: Bool) {
+        var map = all()
+        var day = map[date.iso] ?? [:]
+        var portal = JSONCache.read([String: [String: String]].self, portalName)?.value ?? [:]
+        let before = portal[date.iso] ?? [:]
+        var now: [String: String] = [:]
+        for (slot, place) in fresh { now[slot.rawValue] = place.storageValue }
+        for (slot, value) in before where now[slot] == nil {
+            if removeMissing {
+                if day[slot] == value { day[slot] = nil }
+            } else {
+                now[slot] = value   // 이번엔 확인하지 못했으니 기록만 이어 둡니다.
+            }
+        }
+        for (slot, place) in fresh { day[slot.rawValue] = place.storageValue }
+        map[date.iso] = day
+        portal[date.iso] = now
+        JSONCache.write(trimmed(map), name)
+        JSONCache.write(trimmed(portal), portalName)
     }
 }
 

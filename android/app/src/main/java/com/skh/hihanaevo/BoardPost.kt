@@ -210,6 +210,9 @@ object HanaPostApi {
         } catch (e: HanaPortalException.LoginFailed) {
             // 비밀번호가 틀린 경우 — 다시 로그인하면 실패가 한 번 더 쌓여 하이하나의 5회 실패 잠금에 가까워집니다.
             throw e
+        } catch (e: HanaPortalException.VersionBlocked) {
+            // (2026-12-02) 사용 중지 버전 — 아래의 '다시 로그인하고 한 번 더'로 넘기지 않고 그대로 알립니다.
+            throw e
         } catch (e: java.io.IOException) {
             Log.w("BoardPost", "detail: network, retry", e)
             kotlinx.coroutines.delay(600)
@@ -666,6 +669,8 @@ private fun postFailureReason(e: Exception): String = when (e) {
     is java.net.SocketTimeoutException, is HanaPortalException.Timeout -> "학교 서버가 응답하지 않습니다"
     is HanaPortalException.MissingCredentials -> "하이하나 계정이 연결되어 있지 않습니다"
     is HanaPortalException.LoginFailed, HanaPortalException.LoginPage -> "하이하나에 다시 로그인하지 못했습니다"
+    // (2026-12-02) 사용 중지 버전 — 관리자가 적은 문구(없으면 기본 문구)를 그대로.
+    is HanaPortalException.VersionBlocked -> e.message ?: VersionPolicy.DEFAULT_MESSAGE
     is HanaPostApi.Unreadable -> e.reason
     else -> "알 수 없는 오류가 났습니다"
 }
@@ -881,6 +886,8 @@ private fun PostBody(html: String, onImage: (String) -> Unit) {
                     isVerticalScrollBarEnabled = false
                     settings.javaScriptEnabled = true
                     settings.userAgentString = HanaPortalClient.UA
+                    // (2026-12-02) 사용 중지 버전이면 본문 속 그림 등 포털 자원도 받지 않습니다(글자만) — 포털 요청을 모두 멈추는 규칙.
+                    settings.blockNetworkLoads = VersionPolicy.blocked(ctx)
                     if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
                         // 웹뷰의 자동 어둡게 하기는 폰 시스템 다크 모드를 따라가 앱 테마와 어긋납니다(밝은 앱에서 글자가
                         // 흰색으로 뒤집힘). 끄고, 다크 테마일 때만 아래 스크립트가 본문 색을 직접 맞춥니다.
@@ -1045,6 +1052,11 @@ private fun Attachments(files: List<HanaPostFile>) {
 
 /** 첨부는 시스템 다운로드로 원래 파일 이름 그대로 '다운로드' 폴더에 받습니다. 완료 알림을 누르면 바로 열립니다. */
 private fun downloadAttachment(context: Context, file: HanaPostFile) {
+    // (2026-12-02) 사용 중지 버전이면 포털 첨부도 받지 않습니다 — 시스템 다운로드가 앱의 포털 쿠키를 실어 포털에 요청하므로.
+    VersionPolicy.blockedMessage(context)?.let {
+        Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+        return
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(file.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -1093,6 +1105,8 @@ private fun ImageViewer(src: String, onDismiss: () -> Unit) {
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
                         settings.userAgentString = HanaPortalClient.UA
+                        // (2026-12-02) 사용 중지 버전이면 포털의 그림을 받지 않습니다.
+                        settings.blockNetworkLoads = VersionPolicy.blocked(ctx)
                         val escaped = src.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")
                         loadDataWithBaseURL(
                             "https://hi.hana.hs.kr/",

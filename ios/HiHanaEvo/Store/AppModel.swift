@@ -265,6 +265,9 @@ final class AppModel {
         // 홈·타임라인의 게시판 글과 학사일정도 — 캐시 수명(게시판 10분·학사일정 하루)이 지났을 때만 서버에 묻습니다.
         await loadHomeBoard(force: false)
         await loadSchedule(force: false)
+        // 다시 펼칠 때도 오늘 브리핑을 맞춥니다(2026-12-02 점검) — 예전엔 처음 켤 때·당겨서 새로 고칠 때·설정을 바꿀 때만 만들어, 앱을 띄워 둔 채
+        // 날이 바뀌면 아침 알림이 그날 브리핑 없이 걸렸습니다. AI 는 ensure 규칙대로(재료가 같으면 안 부르고, 바뀌어도 20분에 한 번).
+        await ensureBrief()
     }
 
     /// 마지막 자동 확인 — 켜 둔 채 10분마다 한 번(게시판 캐시 수명과 같게).
@@ -613,16 +616,37 @@ final class AppModel {
         if isDemo { brief.aiEnabled = false }
         // 새로 설치한 뒤엔 시간표·학사일정을 다 받기 전에 만들면 '이번 주 일정 없음'으로 굳어 버립니다 —
         // 계정을 연결하고 시간표와 학사일정을 받은 뒤에야 오늘 브리핑을 만듭니다(연동이 끝나면 afterLink 가 다시 부릅니다).
-        if !isDemo && (!hasCredentials || week == nil || schedule.isEmpty) { return }
-        let input = MorningBrief.input(today: today, blocks: Schedule.blocks(for: today, context: Schedule.Context(week: week, holidays: holidays)),
-                                       schedule: schedule, grade: prefs.studentGrade, extras: agendaExtras)
+        guard let input = briefInput(for: today) else { return }
         await brief.ensure(today: today, input: input)
+    }
+
+    /// [day] 브리핑의 재료 — 시간표·학사일정을 아직 못 받았으면 nil(내용을 모름). 아침 알림을 걸 때도 같은 재료로 미리 추립니다
+    /// (2026-12-02 점검 — 알림이 ensureBrief 와 다른 재료를 쓰지 않게 한곳으로 뺌). 여러 날을 볼 때는 [extras] 를 한 번만 계산해 넘깁니다.
+    func briefInput(for day: LocalDate, extras: [AgendaItem]? = nil) -> MorningBrief.Input? {
+        if !isDemo && (!hasCredentials || week == nil || schedule.isEmpty) { return nil }
+        return MorningBrief.input(today: day, blocks: Schedule.blocks(for: day, context: Schedule.Context(week: week, holidays: holidays)),
+                                  schedule: schedule, grade: prefs.studentGrade, extras: extras ?? agendaExtras)
+    }
+
+    /// 그날 수업이 있는지 — 귀가 기간·외박·빨간날까지 반영한 하루(blocks(for:))로 봅니다. 안드로이드 아침 알림의 '수업 없는 날' 판단과 같은 자리.
+    func hasLessons(on day: LocalDate) -> Bool {
+        blocks(for: day).contains { b in
+            if case .lesson = b.kind { return true }
+            return false
+        }
     }
 
     // MARK: 계정
 
-    /// 아이디·비밀번호로 로그인해 보고, 되면 저장합니다. 실패하면 아무것도 남기지 않습니다(계정 잠금 방지).
+    /// 아이디·비밀번호로 로그인해 보고, 되면 저장합니다. 실패하면 새로 넣은 계정은 남기지 않습니다(계정 잠금 방지).
     func signIn(id: String, password: String) async throws {
+        // 사용 중지 버전이면 계정을 바꾸기 전에 멈춥니다(2026-12-02) — 아래 resetSession 이 세션 쿠키를 지운 뒤 login 이 막히면
+        // 로그인도 못 하고 원래 세션만 잃습니다. 문구는 PortalError.versionBlocked 그대로(설정·투어의 실패 문구 자리에 뜸).
+        try PortalClient.checkVersion()
+        // 실패하면 원래 계정으로 되돌립니다(2026-12-02 점검) — 예전엔 무조건 지워서, 잘 되던 계정에 비밀번호를 한 글자 틀리게
+        // 다시 넣거나 네트워크가 끊기기만 해도 계정이 사라졌고, hasCredentials 는 true 로 남아 화면이 '연결됨'인 채 동작하지 않았습니다.
+        let previous: (id: String, password: String)? = Credentials.memId.flatMap { i in Credentials.memPwd.map { (id: i, password: $0) } }
+        let previousBlocked = PortalClient.loginBlocked
         Credentials.save(id: id, password: password)
         await PortalClient.shared.resetSession()
         do {
@@ -630,7 +654,15 @@ final class AppModel {
             hasCredentials = true
             Task { await afterLink() }
         } catch {
-            Credentials.clear()
+            if let previous {
+                // save 가 새 계정 실패로 걸린 멈춤을 풉니다. 다만 원래 계정이 이미 멈춰 있었으면(웹에서 비밀번호를 바꿈 등)
+                // 그대로 다시 멈춥니다 — 틀린 줄 아는 옛 비밀번호로 자동 로그인을 다시 보내 계정이 잠기지 않게.
+                Credentials.save(id: previous.id, password: previous.password)
+                if previousBlocked { SharedContainer.defaults.set(true, forKey: PortalClient.blockedKey) }
+            } else {
+                Credentials.clear()
+            }
+            hasCredentials = isDemo || Credentials.hasAny
             throw error
         }
     }

@@ -518,6 +518,9 @@ enum Downloads {
     static func open(_ f: HanaPostFile) {
         Task {
             guard let url = URL(string: f.url) else { return }
+            // 첨부는 포털 세션 쿠키(HTTPCookieStorage.shared)를 달고 가는 포털 요청이라 사용 중지 버전이면 보내지 않습니다(2026-12-02).
+            if url.host?.hasSuffix("hana.hs.kr") == true && url.host != "www.hana.hs.kr",
+               let m = VersionPolicy.blockedMessage() { Toast.show(m); return }
             Toast.show("다운로드를 시작했습니다")
             var req = URLRequest(url: url)
             req.setValue(PortalClient.userAgent, forHTTPHeaderField: "User-Agent")
@@ -590,10 +593,21 @@ struct PortalWebView: View {
     @State private var loading = true
     @State private var ready = false
     @State private var failed = false
+    /// 사용 중지 버전이라 열지 않음 — 그 문구(2026-12-02). 웹 보기는 앱이 세션 쿠키를 심어 포털을 여는 것이라 다른 요청과 같이 막습니다.
+    @State private var blocked: String?
 
     var body: some View {
         Group {
-            if failed {
+            if let blocked {
+                VStack {
+                    OneUiCard {
+                        Text("포털을 열 수 없습니다").font(.ui(.titleMedium, .bold))
+                        Text(blocked).font(.ui(.bodySmall)).foregroundStyle(palette.onSurfaceVariant).padding(.top, 4)
+                    }
+                    Spacer()
+                }
+                .padding(OneUi.pagePadding)
+            } else if failed {
                 VStack {
                     OneUiCard {
                         Text("페이지를 불러오지 못했습니다").font(.ui(.titleMedium, .bold))
@@ -615,6 +629,8 @@ struct PortalWebView: View {
             }
         }
         .task {
+            // ensureLoggedIn 은 막혀도 오류를 삼키므로 먼저 봅니다 — 그냥 두면 남은 세션 쿠키로 웹뷰가 포털을 엽니다(2026-12-02).
+            if let m = VersionPolicy.blockedMessage() { blocked = m; loading = false; return }
             await PortalClient.shared.ensureLoggedIn()
             ready = true
         }
@@ -650,6 +666,8 @@ private struct PortalWebRepresentable: UIViewRepresentable {
 
         func load() async {
             guard let web, let url = URL(string: parent.url) else { return }
+            // 화면을 연 뒤에 막힌 경우(복귀하며 정책을 새로 받음) — 다시 로그인해 불러오는 길도 여기를 지나므로 한 번 더 봅니다(2026-12-02).
+            if VersionPolicy.blockedMessage() != nil { parent.loading = false; return }
             let store = web.configuration.websiteDataStore.httpCookieStore
             for c in await PortalClient.shared.sessionCookies() { await store.setCookie(c) }
             web.load(URLRequest(url: url))
