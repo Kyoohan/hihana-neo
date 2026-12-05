@@ -299,11 +299,16 @@ object HanaAcademicApi {
         )
     }
 
-    /** 정기고사(중간·기말) 판별 — 공백을 뺀 이름에 들어 있으면 시험입니다. */
+    /**
+     * 정기고사(중간·기말) 판별 — 공백을 다 뺀 이름이 "중간고사"·"기말고사" 그 자체(앞에 "2학기", 뒤에 괄호 학년 정도)일 때만 시험입니다.
+     * 예전엔 들어 있기만 하면 시험으로 봐서 "기말고사 학생 연수"·"중간고사 이의제기" 같은 행사가 시험으로 떴습니다(2026-12-05 제보).
+     */
     fun isExamName(name: String): Boolean {
-        val compact = name.replace(" ", "")
-        return compact.contains("중간고사") || compact.contains("기말고사")
+        val compact = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKC).replace(Regex("""\s+"""), "")
+        return EXAM_NAME.matches(compact)
     }
+
+    private val EXAM_NAME = Regex("""^(\d학기)?(중간|기말)고사(\(.*\))?$""")
 
     /** 범위 조회 응답 행에서 날짜를 읽을 때 시도하는 필드명 후보. */
     private val rowDateKeys = listOf(
@@ -1088,6 +1093,26 @@ fun examDday(entries: List<HanaScheduleEntry>, today: LocalDate): ExamDday? =
         .map { entry -> ExamDday(entry.name, entry.date, ChronoUnit.DAYS.between(today, entry.date)) }
         .filter { it.days >= 0 }
         .minByOrNull { it.days }
+
+/**
+ * 내 학년의 다가오는 정기고사 — 화면이 쓰는 쪽. 학교 배부 학사 달력([SemesterCalendar])을 먼저 보고, 그 달력이 책임지는 기간
+ * 밖(2027학년도 등)의 시험만 포털 학사일정에서 찾습니다(이름은 [HanaAcademicApi.isExamName] 으로 엄격하게, 괄호에 학년이
+ * 적혀 있으면 내 학년만). 달력 기간 안의 포털 '시험'은 달력과 다를 때 달력을 믿습니다.
+ */
+fun examDday(entries: List<HanaScheduleEntry>, today: LocalDate, grade: Int): ExamDday? {
+    SemesterCalendar.examDday(today, grade)?.let { return it }
+    return examDday(
+        entries.filter { !SemesterCalendar.covers(it.date) && examForGrade(it.name, grade) },
+        today,
+    )
+}
+
+/** "기말고사(1,2)" 처럼 괄호에 학년이 있으면 내 학년이 들었는지, 없으면 모든 학년. */
+private fun examForGrade(name: String, grade: Int): Boolean {
+    val note = Regex("""\(([^)]*)\)""").find(name)?.groupValues?.get(1) ?: return true
+    val grades = note.filter { it in '1'..'3' }.map { it.digitToInt() }.toSet()
+    return grades.isEmpty() || grade in grades
+}
 
 // MARK: - 면학감독 조회
 

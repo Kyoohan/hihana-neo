@@ -92,10 +92,59 @@ class HomeStayScheduleTest {
         assertEquals(mapOf(d("11-19") to LEAVE, d("11-20") to AWAY, d("11-21") to AWAY, d("11-22") to RETURN), map)
     }
 
+    /**
+     * 포털 학사일정이 비어도 학사 달력(학교 배부 일정 하드코딩)으로 12/4 귀가 ~ 12/6 귀교가 잡힙니다 — 12/5 는 하루 종일 귀가 중.
+     * (2026-12-05 제보: 아이폰·아이패드에서 이 귀가가 안 잡힘.) 포털에 같은 귀가·귀교가 있어도 결과는 같습니다(합집합).
+     */
+    @Test fun calendarCoversEmptyPortal() {
+        val map = HomeStaySchedule.compute(HomeStaySchedule.withCalendar(emptyList()), 2)
+        assertEquals(LEAVE, map[d("12-04")])
+        assertEquals(AWAY, map[d("12-05")])
+        assertEquals(RETURN, map[d("12-06")])
+        val portal = listOf(e("12-04", "귀가(1,2)"), e("12-06", "귀교(1,2)")).mapNotNull(HomeStaySchedule::parse)
+        val both = HomeStaySchedule.compute(HomeStaySchedule.withCalendar(portal), 2)
+        assertEquals(map, both)
+        // 3학년은 12/4~6 귀가가 아니고, 12/11 완전귀가는 짝 귀교가 없어 귀가일만.
+        val third = HomeStaySchedule.compute(HomeStaySchedule.withCalendar(emptyList()), 3)
+        assertNull(third[d("12-05")])
+        assertEquals(LEAVE, third[d("12-11")])
+        assertNull(third[d("12-12")])
+        // 기말 뒤 겨울 귀가 12/18 ~ 12/27.
+        assertEquals(AWAY, map[d("12-20")])
+        assertEquals(RETURN, map[d("12-27")])
+    }
+
     @Test fun historyDropsRowsTheSchoolRemoved() {
         // 범위 안의 날짜는 새로 받은 일정만 믿습니다 — 학교가 지운 12/04 귀가는 남지 않습니다.
         val stored = listOf(e("12-04", "귀가(1,2)"))
         val merged = HomeStaySchedule.mergeHistory(stored, listOf(e("11-30", "3학년 수능후/ 특강", "SG02020000")), d("12-01"))
         assertEquals(emptyList<HanaScheduleEntry>(), merged)
+    }
+
+    /** 관리자 보정(2026-12-05): 더하기는 새 귀가 기간을 만들고, 빼기는 학교 달력에 있던 귀가를 내 학년에서만 지웁니다. */
+    @Test fun remoteFixes() {
+        val fixes = HomeStayRemote.parse(org.json.JSONObject("""
+            {"id":"x","items":[
+              {"date":"2026-12-11","kind":"leave","grades":[1,2]},
+              {"date":"2026-12-13","kind":"return","grades":[1,2]},
+              {"date":"2026-12-04","kind":"leave","grades":[2],"remove":true},
+              {"date":"bad","kind":"leave","grades":[]},
+              {"date":"2026-12-20","kind":"stay","grades":[]}
+            ]}
+        """.trimIndent()))
+        assertEquals(3, fixes.size)
+        val marks = HomeStaySchedule.withFixes(HomeStaySchedule.withCalendar(emptyList()), fixes)
+        val two = HomeStaySchedule.compute(marks, 2, fixes.filter { it.remove })
+        // 더한 12/11 귀가 ~ 12/13 귀교.
+        assertEquals(LEAVE, two[d("12-11")])
+        assertEquals(AWAY, two[d("12-12")])
+        assertEquals(RETURN, two[d("12-13")])
+        // 2학년만 뺀 12/4 귀가 — 짝이 없어진 12/6 귀교만 남고 12/5 는 귀가 기간이 아님.
+        assertNull(two[d("12-04")])
+        assertNull(two[d("12-05")])
+        assertEquals(RETURN, two[d("12-06")])
+        // 1학년은 빼지 않았으니 그대로.
+        val one = HomeStaySchedule.compute(marks, 1, fixes.filter { it.remove })
+        assertEquals(AWAY, one[d("12-05")])
     }
 }

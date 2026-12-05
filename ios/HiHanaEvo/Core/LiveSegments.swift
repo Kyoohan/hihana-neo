@@ -57,6 +57,7 @@ enum LiveSegments {
             head = l.isFree ? "공강" : (l.title.isEmpty ? b.statusLabel : l.title)
             label = l.isFree ? "\(p)교시 공강" : (l.title.isEmpty ? "\(p)교시" : "\(p)교시 \(l.title)")
         case .study, .outing: head = b.title
+        case .exam(let e): head = e.title; label = e.shortLabel
         case .gap, .blank: break
         }
         return LiveSegment(status: b.statusLabel, title: b.isGap ? b.statusLabel : b.headline, head: head, label: label, room: b.room, start: b.start, end: b.end,

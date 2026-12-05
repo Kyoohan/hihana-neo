@@ -41,6 +41,11 @@ object PlanStore {
     /** 포털 동기화가 넣은 값({타임: 저장값})과 그 날짜 — 다음 동기화에 없는 것만 지우려고. */
     private val portalPayloadKey = stringPreferencesKey("studyPlanPortal")
     private val portalDayKey = stringPreferencesKey("studyPlanPortalDay")
+    /**
+     * 날짜별 1타임 면학 위치 기록({"2026-12-13":"library:2-34"}) — 면학 위치는 자정에 비워지지만, 시험 날 08~14시엔 **전날** 1타임
+     * 자리에 앉아야 해서(연수 자료) 며칠치만 따로 남겨 둡니다.
+     */
+    private val dayOneHistoryKey = stringPreferencesKey("studyPlanDay1History")
     private val mealItemsKey = stringPreferencesKey("mealItems")
     private val mealPayloadKey = stringPreferencesKey("mealPayload")
     private val mealAllergensKey = stringPreferencesKey("mealAllergens")
@@ -211,6 +216,7 @@ object PlanStore {
             prefs.remove(dayKeyName)
             prefs.remove(portalPayloadKey)
             prefs.remove(portalDayKey)
+            prefs.remove(dayOneHistoryKey)
             prefs.remove(lastSyncAtKey)
             val cached = prefs.asMap().keys.map { it.name }
                 .filter { it.startsWith("cacheValue_") }
@@ -346,7 +352,33 @@ object PlanStore {
         context.planDataStore.edit { prefs ->
             prefs[payloadKey] = json.toString()
             prefs[dayKeyName] = dayKey
+            prefs[dayOneHistoryKey] = updatedDayOneHistory(prefs[dayOneHistoryKey], dayKey, payload)
         }
+    }
+
+    /** 1타임 기록을 그날 값으로 고치고, [DAY_ONE_HISTORY_DAYS] 보다 오래된 날은 버립니다. 평일은 weekday1, 휴일은 weekend1. */
+    private fun updatedDayOneHistory(raw: String?, dayKey: String, payload: Map<String, String>): String {
+        val json = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+        val value = payload[PlanSlot.weekday1.name] ?: payload[PlanSlot.weekend1.name]
+        if (value != null) json.put(dayKey, value) else json.remove(dayKey)
+        val keepFrom = runCatching { LocalDate.parse(dayKey, dayFormatter).minusDays(DAY_ONE_HISTORY_DAYS) }.getOrNull()
+        if (keepFrom != null) {
+            json.keys().asSequence().toList().forEach { key ->
+                val day = runCatching { LocalDate.parse(key, dayFormatter) }.getOrNull()
+                if (day == null || day.isBefore(keepFrom)) json.remove(key)
+            }
+        }
+        return json.toString()
+    }
+
+    private const val DAY_ONE_HISTORY_DAYS = 10L
+
+    /** 그날 1타임 면학 위치(기록된 것만) — 시험 날 자습 자리(전날 1타임)를 찾을 때. 없으면 null. */
+    suspend fun dayOnePlace(context: Context, date: LocalDate): StudyPlace? {
+        val raw = context.planDataStore.data.first()[dayOneHistoryKey] ?: return null
+        return runCatching { JSONObject(raw).optString(dayKey(date)) }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { StudyPlace.fromStorageValue(it) }
     }
 
     /** 오늘 하루치 배정을 한 번에 읽어, Timetable.blocks() 에 동기 클로저로 넘기기 위한 헬퍼 */

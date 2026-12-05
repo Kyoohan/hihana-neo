@@ -16,7 +16,7 @@
  *   실패하거나 키(KMA_SERVICE_KEY, 공공데이터포털 일반 인증키)가 없을 때만 통째로 대신 씁니다. 날씨는 WMO 코드로
  *   바꿔 보내 앱은 제공처를 몰라도 됩니다.
  *
- * POST /feedback · GET /feedback — 앱의 '의견 보내기'를 받아 두고 관리자 앱이 읽습니다(feedback.ts).
+ * POST /feedback · GET /feedback — 앱의 '의견 보내기'를 받아 두고 관리 도구가 읽습니다(feedback.ts).
  *
  * POST /brief { date, classes, items } → { headline, body, highlights }
  *   아침 브리핑 — 오늘 수업과 앞으로 7일 일정 중 중요한 것(수행평가·시험·마감)을 AI 가 두세 문장으로 풀어 줍니다.
@@ -30,6 +30,7 @@
 
 import { bridge } from "./bridge";
 import { feedback } from "./feedback";
+import { homestay } from "./homestay";
 import { opening } from "./opening";
 import { askClaude, BRIEF_MODEL, CLAUDE_IMAGE_TYPES, SUMMARY_MODEL, type ClaudeImageType } from "./claude";
 
@@ -44,7 +45,7 @@ export interface Env {
   ASSETS: Fetcher;
   /** Claude API 키 — `wrangler secret put ANTHROPIC_API_KEY`. 없으면 요약·브리핑도 예전처럼 Workers AI(Gemma)만 씁니다 (claude.ts). */
   ANTHROPIC_API_KEY?: string;
-  /** 받은 의견을 읽고 지우는 토큰 — '하이하나 관리자' 앱이 씁니다(feedback.ts). `wrangler secret put FEEDBACK_TOKEN`. */
+  /** 받은 의견을 읽고 지우는 토큰 — 관리 도구가 씁니다(feedback.ts). `wrangler secret put FEEDBACK_TOKEN`. */
   FEEDBACK_TOKEN?: string;
 }
 
@@ -132,6 +133,7 @@ export default {
       return notice(env);
     }
     if (url.pathname === "/policy") return policy(req, env);
+    if (url.pathname === "/homestay") return homestay(req, env);
     if (url.pathname === "/stats") return stats(req, env);
     if (url.pathname === "/stats/detail") return statsDetail(req, env);
     if (url.pathname === "/feedback" || url.pathname.startsWith("/feedback/")) return feedback(req, env, url, ctx);
@@ -422,7 +424,7 @@ function json(data: unknown, status = 200): Response {
 const NOTICE_KEY = "notice:current";
 
 /**
- * 공지 올리기·내리기 (2026-12-02) — '하이하나 관리자' 앱과 notice.mjs 가 씁니다. Authorization: Bearer FEEDBACK_TOKEN(받은 의견과 같은 토큰).
+ * 공지 올리기·내리기 (2026-12-02) — 관리 도구와 notice.mjs 가 씁니다. Authorization: Bearer FEEDBACK_TOKEN(받은 의견과 같은 토큰).
  *   PUT  /notice { title, body?, os?, to?, below?, until?, action?, link?, button?, urgent?, repeat?, push? } → 저장한 공지
  *   DELETE /notice → 내림
  * 칸의 뜻(앱이 읽는 규칙):
@@ -545,7 +547,7 @@ async function notice(env: Env): Promise<Response> {
 /**
  * 하루·한 달에 앱을 연 사람 수(DAU·MAU) — 2026-11-29 사용자 요청. 앱이 처음 열 때 만든 무작위 번호(UUID, 이름·학번·계정과
  * 이어지지 않음)를 공지 요청에 실어 보내면, 그 번호를 한 번 더 뒤섞어(sha256 앞 20자) 날짜·달별 키로만 남깁니다.
- * 날짜 키는 63일(관리자 앱의 주별 9주 보기 — 2026-12-02 에 8일에서 늘림), 달 키는 40일 뒤 KV 가 지웁니다. 붙이는 건 앱 종류(android·ios)와 버전뿐(키 metadata).
+ * 날짜 키는 63일(관리 도구의 주별 9주 보기 — 2026-12-02 에 8일에서 늘림), 달 키는 40일 뒤 KV 가 지웁니다. 붙이는 건 앱 종류(android·ios)와 버전뿐(키 metadata).
  * 같은 날 같은 번호는 한 번만 씁니다(먼저 읽어 보고) — KV 쓰기는 사람당 하루 한 번 안팎.
  */
 const INSTALL_ID = /^[0-9a-f-]{32,36}$/i;
@@ -565,10 +567,18 @@ async function recordActive(req: Request, env: Env): Promise<void> {
   const now = kstNow();
   const dayKey = `act:d:${now.slice(0, 10)}:${id}`;
   const monthKey = `act:m:${now.slice(0, 7)}:${id}`;
-  const [day, month] = await Promise.all([env.SUMMARIES.get(dayKey), env.SUMMARIES.get(monthKey)]);
+  type Meta = { p?: string; v?: string };
+  const [day, month] = await Promise.all([
+    env.SUMMARIES.getWithMetadata<Meta>(dayKey),
+    env.SUMMARIES.getWithMetadata<Meta>(monthKey),
+  ]);
+  // 처음이면 적고, 같은 날(달) 안에 버전·OS 가 바뀌었으면(업데이트) 마지막 것으로 고칩니다(2026-12-02) — 업데이트한 날이
+  // 옛 버전으로만 잡히지 않게. 바뀔 때만 쓰므로 쓰기 횟수는 거의 늘지 않습니다. 사람 수는 번호로 세므로 그대로 하나입니다.
+  const stale = (r: { value: string | null; metadata: Meta | null }) =>
+    r.value === null || r.metadata?.v !== meta.v || r.metadata?.p !== meta.p;
   const writes: Promise<void>[] = [];
-  if (day === null) writes.push(env.SUMMARIES.put(dayKey, "1", { expirationTtl: 63 * 86_400, metadata: meta }));
-  if (month === null) writes.push(env.SUMMARIES.put(monthKey, "1", { expirationTtl: 40 * 86_400, metadata: meta }));
+  if (stale(day)) writes.push(env.SUMMARIES.put(dayKey, "1", { expirationTtl: 63 * 86_400, metadata: meta }));
+  if (stale(month)) writes.push(env.SUMMARIES.put(monthKey, "1", { expirationTtl: 40 * 86_400, metadata: meta }));
   await Promise.all(writes);
 }
 
@@ -632,7 +642,7 @@ function addTo(b: Breakdown, meta: { p?: string; v?: string } | undefined) {
 }
 
 /**
- * GET /stats/detail → 관리자 앱의 그래프용 (2026-12-02). 날짜 키(act:d:<날짜>:<번호>)를 한 번에 모두 읽어 — 날짜마다 따로 읽으면
+ * GET /stats/detail → 관리 도구의 그래프용 (2026-12-02). 날짜 키(act:d:<날짜>:<번호>)를 한 번에 모두 읽어 — 날짜마다 따로 읽으면
  * KV 목록 조회(무료 하루 1,000번)를 금방 씁니다 — 날마다·주마다(월~일) OS·버전·빌드 종류(정식·개발)로 나눠 셉니다.
  * 주의 사람 수는 그 주에 한 번이라도 연 서로 다른 앱 번호 수이고, 그 주에 버전이 바뀐 사람은 마지막 날 버전으로 셉니다.
  *   { today, active7, active28, days: [{date, ...Breakdown}] (오래된 것부터 최근 42일), rolling: [{date, ...Breakdown}] (그날까지 7일 활성),
@@ -700,10 +710,12 @@ async function statsDetail(req: Request, env: Env): Promise<Response> {
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
 
+  // 큰 숫자(오늘·7일·28일)는 실제 사용자만 — 개발 빌드(내 폰·에뮬레이터 시험)는 빼고, 그래프의 '개발' 칸에만 둡니다(2026-12-02).
+  const users = (b: Breakdown | undefined) => (b ? b.n - (b.edition.dev ?? 0) : 0);
   return json({
-    today: byDay.get(today)?.n ?? 0,
-    active7: rolling[rolling.length - 1].n,
-    active28: active28.n,
+    today: users(byDay.get(today)),
+    active7: users(rolling[rolling.length - 1]),
+    active28: users(active28),
     days: dayList.map((date) => ({ date, ...byDay.get(date)! })),
     rolling,
     weeks: weeks.map((w) => ({ start: w.start, end: w.end, ...w.b })),

@@ -10,5 +10,6 @@ android/.kotlin/
 
 # macOS
 .DS_Store
-android/app/src/debug/assets/students.bin
+# 개발 빌드에만 넣는 로컬 파일
+android/app/src/debug/assets/
 dist/

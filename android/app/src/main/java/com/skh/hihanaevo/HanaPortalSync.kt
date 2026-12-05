@@ -37,6 +37,8 @@ object HanaCredentialStore {
     private const val PREFS_NAME = "hana_credentials"
     private const val KEY_ID = "mem_id"
     private const val KEY_PWD = "mem_pwd"
+    // 포털 본인확인번호(6자리) — 손으로 넣어 맞았을 때만 저장(PortalPin). 아이디가 바뀌면 지웁니다.
+    private const val KEY_PIN = "mem_pin"
 
     @Volatile private var cached: SharedPreferences? = null
 
@@ -74,9 +76,17 @@ object HanaCredentialStore {
     fun memId(context: Context): String? = prefs(context).getString(KEY_ID, null)
     fun memPwd(context: Context): String? = prefs(context).getString(KEY_PWD, null)
 
+    fun memPin(context: Context): String? = prefs(context).getString(KEY_PIN, null)
+
+    fun setMemPin(context: Context, value: String?) {
+        prefs(context).edit().apply { if (value != null) putString(KEY_PIN, value) else remove(KEY_PIN) }.apply()
+    }
+
     fun setMemId(context: Context, value: String?) {
+        val changed = memId(context) != value
         prefs(context).edit().apply {
             if (value != null) putString(KEY_ID, value) else remove(KEY_ID)
+            if (changed) remove(KEY_PIN)
         }.apply()
         unblockLogin(context)
     }
@@ -139,6 +149,7 @@ object HanaAccountReset {
         "academic_alim",          // HanaAcademicRepository.alim
         "outing_spans",           // OutingSchedule.CACHE
         "homestay_history",       // HomeStaySchedule.HISTORY_CACHE — 학사일정에서 뽑은 귀가·귀교 기억
+        ExamSchedule.CACHE,       // 개별 공지에서 받은 내 시험(날짜·교시·고사실·과목)
     )
 
     /** 주마다·게시판마다 이름이 붙는 캐시. */
@@ -171,6 +182,8 @@ object HanaAccountReset {
         OutingSchedule.clearInstalled()
         // 학사일정 캐시가 비었으니 귀가 기간·공휴일도 빈 값으로 다시 계산됩니다.
         runCatching { HomeStaySchedule.refresh(app) }
+        // 내 시험 캐시도 지웠으니 시험 날은 학사 달력만으로(자습 자리 기록도 PlanStore 가 함께 지움).
+        runCatching { ExamSchedule.refresh(app) }
         MorningBrief.clear(app)
 
         // 기다리던 외출이 없어졌고 자격 증명도 없으면 5분 확인 알람을 내립니다.
@@ -671,7 +684,7 @@ class HanaPortalClient private constructor() {
         method: String = "GET",
         referer: String = "$BASE/",
         readTimeoutMs: Long? = null,
-        /** 세션이 끊겨 다시 로그인할 때 알림 — 재요청 기록용. */
+        /** 세션이 끊겨 다시 로그인할 때 알림 — 호출부가 기록을 남길 때 씁니다. */
         onRelogin: (() -> Unit)? = null,
     ): HanaRawResponse = withContext(Dispatchers.IO) {
         try {

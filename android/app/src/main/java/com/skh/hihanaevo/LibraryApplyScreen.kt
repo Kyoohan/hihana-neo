@@ -134,10 +134,8 @@ fun LibraryApplyScreen(
         val id = slotId ?: return
         if (!quiet) loading = true
         error = null
-        val started = System.currentTimeMillis()
         val loaded = try {
-            HanaLibraryApi.seatMap(context, id, service).also { loaded ->
-            }
+            HanaLibraryApi.seatMap(context, id, service)
         } catch (e: CancellationException) {
             // 타임을 바꿔 LaunchedEffect 가 다시 시작되면 이전 불러오기가 취소됩니다 — 오류가 아니므로 카드에
             // "The coroutine scope left the composition" 을 띄우지 말고 그대로 전파합니다.
@@ -168,7 +166,6 @@ fun LibraryApplyScreen(
             delay(8_000)
             pendingText = (if (cancelling) "${seat.cont} 취소 중" else "${seat.cont} 신청 중") + " · 서버가 붐벼 오래 걸릴 수 있어요"
         }
-        val actStarted = System.currentTimeMillis()
         scope.launch {
             var success: String? = null
             var failure: String? = null
@@ -251,7 +248,8 @@ fun LibraryApplyScreen(
         runCatching { refreshDevice() }
         slotId = (slots.firstOrNull { sessionNumber(it.label) == initialSession } ?: slots.firstOrNull())?.id
         if (slotId == null) {
-            error = "타임 목록을 불러오지 못했습니다"
+            // 포털이 타임 목록을 비워 보냈으면(시험 기간 등) 앱이 타임을 지어내지 않고 그대로 알립니다.
+            error = "지금 신청할 수 있는 타임이 없습니다"
             loading = false
         }
     }
@@ -320,6 +318,8 @@ fun LibraryApplyScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(top = toolbar.calculateTopPadding() + 4.dp, bottom = toolbar.calculateBottomPadding() + 24.dp),
         ) {
+            // 시험 기간(교과교실 금지 목요일 ~ 시험 끝날)엔 맨 위에 그 기간의 좌석 규칙 한 줄.
+            ExamApplyNotice(if (service == SeatService.LIBRARY) ApplyNoticeKind.LIBRARY else ApplyNoticeKind.STUDY_ROOM)
             // 빠른 예약·타임·기기 같은 조작부는 사진 위에 바로 두지 않고 서리 카드 안에.
             OneUiFormCard {
             // 빠른 예약 — 저장해 둔 자리를 누르면 지금 고른 타임에 바로 신청(내 자리면 취소).
@@ -716,7 +716,6 @@ private fun SeatGrid(area: LibraryArea, onSeatTap: (LibrarySeat) -> Unit, modifi
                             val y = floor(p.y / rowPx).toInt()
                             val seat = byCell[x to y] ?: return@detectTapGestures
                             if (seat.isSeat && (seat.available || (seat.mine && !seat.assigned))) onSeatTap(seat)
-                            else if (seat.isSeat) Unit
                         }
                     },
             ) {
@@ -753,12 +752,12 @@ private fun SeatGrid(area: LibraryArea, onSeatTap: (LibrarySeat) -> Unit, modifi
                         android.graphics.Color.argb((c.alpha * 255).toInt(), (c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt())
                     }
                     textPaint.alpha = if (!seat.available && !seat.mine) 170 else 255
-                    // 두 번째 줄: 신청한 사람 — dev 빌드는 이름 → 학번 → 성별 순, 릴리스는 이름·학번을 지워 받으므로 성별만.
+                    // 두 번째 줄: 신청한 자리 — 칸 이름표([SeatTag])가 있으면 그 글자, 없으면 포털 페이지처럼 성별(내 자리는 "나").
                     // 거절 뒤 아직 좌석표로 확인하지 않은 자리는 '확인 중'.
                     val who = when {
-                        seat.mine -> seat.memberName ?: "나"
+                        seat.mine -> seat.tag?.text ?: "나"
                         seat.pending -> "확인 중"
-                        seat.sreIdx != null -> seat.memberName ?: seat.studentNumber ?: seat.gender
+                        seat.sreIdx != null -> seat.tag?.text ?: seat.gender
                         else -> null
                     }
                     val cx = left + size.width / 2f
@@ -782,6 +781,14 @@ private fun SeatGrid(area: LibraryArea, onSeatTap: (LibrarySeat) -> Unit, modifi
                         }
                         textPaint.textSize = labelPx * 0.9f
                         drawContext.canvas.nativeCanvas.drawText(who.take(5), cx, cy + lineGap / 2f + labelPx * 0.35f, textPaint)
+                        // 구석 글자 — 칸 오른쪽 위에 작게 (이름표에 있을 때만).
+                        seat.tag?.corner?.let { corner ->
+                            textPaint.textSize = labelPx * 0.72f
+                            textPaint.textAlign = android.graphics.Paint.Align.RIGHT
+                            textPaint.alpha = 190
+                            drawContext.canvas.nativeCanvas.drawText(corner, left + size.width - labelPx * 0.35f, top + labelPx * 0.95f, textPaint)
+                            textPaint.textAlign = android.graphics.Paint.Align.CENTER
+                        }
                         textPaint.textSize = prevSize
                         textPaint.color = prevColor
                         textPaint.alpha = prevAlpha

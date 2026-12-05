@@ -50,7 +50,7 @@ enum VersionPolicy {
 
     static var isBlocked: Bool { blockedMessage() != nil }
 
-    /// 정책 JSON 과 앱 버전 → 막혔으면 문구. 버전은 숫자만 비교합니다("15.5" 와 "15.5.0" 은 같음 — 서버 설명과 같게).
+    /// 정책 JSON 과 앱 버전 → 막혔으면 문구. 버전은 숫자만 비교합니다("15.5-dev" 처럼 꼬리가 붙어도 15.5, "15.5" 와 "15.5.0" 은 같음 — 서버 설명과 같게).
     static func evaluate(_ o: [String: Any], version: String) -> String? {
         let v = numeric(version)
         var blocked = false
@@ -62,8 +62,8 @@ enum VersionPolicy {
         return message.isEmpty ? defaultMessage : message
     }
 
-    /// "15.5 (dev)" → "15.5". 지금 CFBundleShortVersionString 에는 꼬리가 붙지 않지만,
-    /// 붙더라도 isNewer 가 "5-alpha" 를 0 으로 읽어 15.0 처럼 비교되지 않게 앞의 숫자·점만 씁니다.
+    /// "15.5-dev"·"15.5 (dev)" → "15.5". 지금 CFBundleShortVersionString 에는 꼬리가 붙지 않지만(빌드 표시는 따로 붙임),
+    /// 붙더라도 isNewer 가 "5-dev" 를 0 으로 읽어 15.0 처럼 비교되지 않게 앞의 숫자·점만 씁니다.
     static func numeric(_ s: String) -> String {
         String(s.trimmingCharacters(in: .whitespaces).prefix { ($0.isASCII && $0.isNumber) || $0 == "." })
     }

@@ -197,7 +197,7 @@ internal fun AppInfoScreen(
                     )
                     Spacer(Modifier.height(28.dp))
                     Text(
-                        // 개발 빌드는 설치할 때마다 올리는 빌드 번호(gradle.properties 의 devBuild)도 함께.
+                        // 개발 빌드는 빌드 번호(커밋 수, BuildConfig.DEV_BUILD)도 함께.
                         "버전 ${BuildConfig.VERSION_NAME}" + if (BuildConfig.DEV_BUILD > 0) " · 빌드 ${BuildConfig.DEV_BUILD}" else "",
                         style = MaterialTheme.typography.bodyLarge,
                         color = scheme.onSurfaceVariant,

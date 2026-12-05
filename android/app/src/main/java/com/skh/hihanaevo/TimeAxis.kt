@@ -858,34 +858,12 @@ private fun MonthWeeks(today: LocalDate, agenda: List<AgendaItem>, onOpenWeek: (
 /** ⊞ 모든 기능의 '학사일정' 칸 — 앱 탭 번호가 따로 없어(일정 탭의 두 번째 화면) 세 칸 하단 바에서만 쓰는 번호입니다. */
 const val AXIS_ACADEMIC = 100
 
-/** 모든 기능 아래 바로 가기 한 칸 — 신청·내역 안의 화면으로 곧장. [dim] 이면 흐리게. */
-internal class QuickLink(val key: String, val label: String, val icon: @Composable () -> Painter, val color: Color, val dim: Boolean = false, val open: () -> Unit)
-
-/** 바로 가기에 둘 칸과 순서 — 모든 기능의 '편집'에서 고르고 기기에 저장합니다. 처음엔 좌석·신청·심야면학·외출 내역 여섯. */
-internal object QuickLinkStore {
-    private const val PREFS = "quick_links"
-    private const val KEY = "keys"
-    val defaults = listOf("library", "study_room", "classroom", "outing", "midnight", "outing_history")
-    private var cached by mutableStateOf<List<String>?>(null)
-
-    fun get(context: android.content.Context): List<String> {
-        cached?.let { return it }
-        val raw = context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString(KEY, null)
-        return (raw?.let { if (it.isEmpty()) emptyList() else it.split(',') } ?: defaults).also { cached = it }
-    }
-
-    fun set(context: android.content.Context, keys: List<String>) {
-        cached = keys
-        context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putString(KEY, keys.joinToString(",")).apply()
-    }
-}
-
 /** 모든 기능의 블록 하나 — 색 원 아이콘, 이름, 한 줄 설명, (알리미만) 안 읽은 수. */
 private class Destination(val label: String, val icon: @Composable () -> Painter, val color: Color, val hint: String, val badge: Int = 0, val open: () -> Unit)
 
 /**
- * ⊞ 모든 기능 — Evo 하단 바의 네모 넷을 누르면 다른 화면과 같은 시트([EvoSheet])로 올라와, 갈 곳 여덟을 두 칸 블록(홈 카드와
- * 같은 재질)으로 보여 줍니다. 설정은 머리의 톱니로. 고르면 그 화면이 이 시트 위로 올라오고, 다 덮은 뒤 이 시트는 조용히
+ * ⊞ 모든 기능 — Evo 하단 바의 네모 넷을 누르면 다른 화면과 같은 시트([EvoSheet])로 올라와, 갈 곳 열을 두 칸 블록(홈 카드와
+ * 같은 재질)으로 화면을 꽉 채워 보여 줍니다. 설정은 머리의 톱니로. 고르면 그 화면이 이 시트 위로 올라오고, 다 덮은 뒤 이 시트는 조용히
  * 닫힙니다(그 화면을 닫으면 홈·타임라인으로 돌아감). 끌어 내리기·뒤로 가기·닫기는 다른 시트와 같습니다.
  */
 @Composable
@@ -899,18 +877,13 @@ internal fun AxisPanel(
     onOpenSettings: () -> Unit,
     /** 머리의 돋보기 — 통합 검색. */
     onOpenSearch: () -> Unit,
-    /** 여덟 블록 아래 '바로 가기'로 고를 수 있는 곳 전부 — 무엇을 어떤 순서로 둘지는 [QuickLinkStore]. */
-    quickLinks: List<QuickLink> = emptyList(),
+    onOpenPenalty: () -> Unit = {},
+    onOpenHanaNews: () -> Unit = {},
 ) {
     if (!open) return
     // 모든 기능은 열어 둔 채 — 고른 화면이 이 시트 자리로 옆에서 밀려 들어오고, 뒤로 가면 다시 드러납니다.
     fun go(open: () -> Unit) = open()
-    val dest = axisDestinations(alimUnread, onOpenTab, onOpenAlim, onOpenWeather, ::go)
-    val scheme = MaterialTheme.colorScheme
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var editingQuick by remember { mutableStateOf(false) }
-    val chosenKeys = QuickLinkStore.get(context)
-    val chosen = chosenKeys.mapNotNull { k -> quickLinks.find { it.key == k } }
+    val dest = axisDestinations(alimUnread, onOpenTab, onOpenAlim, onOpenWeather, onOpenPenalty, onOpenHanaNews, ::go)
     EvoSheet(
         title = "전체",
         onClosed = onClose,
@@ -924,79 +897,25 @@ internal fun AxisPanel(
             }
         },
     ) { pad ->
-        // 폰마다 높이가 달라 고정 크기면 바로 가기가 화면 밖으로 잘렸습니다 — 남는 높이를 재서 블록과 바로 가기 칸을 같은 비율로
-        // 줄여 한 화면에 들어가게 합니다. 글자 크기 설정만큼 최소 높이를 지키고, 그래도 넘치면 스크롤됩니다.
+        // (2026-12-05) 바로 가기를 없애고 열 곳만 — 스크롤 없이 시트 높이를 다섯 줄이 똑같이 나눠 꽉 채웁니다. 한 줄이 아주 낮아지면
+        // (작은 화면·큰 글자) 칸 여백·아이콘을 줄이고 설명을 한 줄로.
         BoxWithConstraints(Modifier.fillMaxSize()) {
-        val fs = androidx.compose.ui.platform.LocalDensity.current.fontScale
-        val avail = maxHeight - pad.calculateTopPadding() - pad.calculateBottomPadding()
-        val quickRows = if (quickLinks.isEmpty() || editingQuick) 0 else (chosen.size + 2) / 3
-        // 카드 둘(여덟 곳 · 바로 가기)과 그 사이 '바로 가기' 머리 — 칸 사이는 카드 안 가는 선이라 따로 띄우지 않습니다.
-        val gaps = if (quickLinks.isEmpty()) 0 else 2
-        val header = if (quickLinks.isEmpty()) 0.dp else 44.dp
-        val hint = if (quickLinks.isNotEmpty() && !editingQuick && chosen.isEmpty()) 20.dp else 0.dp
-        // 높이는 글자 줄 높이(제목 24sp·설명 18sp·바로 가기 이름 21sp × 글자 크기)에서 셉니다 — 그보다 낮추면 글자 아래가 잘립니다.
-        val blockFull = (68 + 60 * fs).dp
-        val blockMin = (58 + 42 * fs).dp
-        val cellMin = (52 + 21 * fs).dp
-        val needFull = blockFull * (4f + 0.72f * quickRows) + 12.dp * gaps + header + hint
-        val compact = avail < needFull
-        val gap = if (compact) 10.dp else 12.dp
-        val rawBlock = (avail - gap * gaps - header - hint) / (4f + 0.72f * quickRows)
-        val blockH = rawBlock.coerceIn(blockMin, blockFull)
-        val cellH = (blockH * 0.72f).coerceIn(cellMin, (67 + 21 * fs).dp)
-        val quickHeader: @Composable () -> Unit = {
-            Row(Modifier.fillMaxWidth().height(header), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "바로 가기",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = com.skh.hihanaevo.ui.onPageVariantColor(),
-                    modifier = Modifier.padding(start = 6.dp).weight(1f),
-                )
-                com.skh.hihanaevo.ui.OneUiTextButton(if (editingQuick) "완료" else "편집", { editingQuick = !editingQuick }, color = pageAccent())
-            }
-        }
-        val emptyHint: @Composable () -> Unit = {
-            Text(
-                "'편집'을 눌러 자주 여는 곳을 두세요.",
-                style = MaterialTheme.typography.bodySmall,
-                color = com.skh.hihanaevo.ui.onPageVariantColor(),
-                modifier = Modifier.height(hint).padding(start = 6.dp),
-            )
-        }
-        if (!editingQuick && rawBlock >= blockMin) {
-            // 한 화면에 들어가면 스크롤 없이 꽉 채웁니다 — 남는 높이를 여덟 곳(4줄)과 바로 가기(줄 수 × 0.72)가 비율대로 나눠 가집니다.
-            Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
-                DestinationGrid(dest, 2, null, compact = rawBlock < blockFull, modifier = Modifier.weight(4f))
-                if (quickLinks.isNotEmpty()) {
-                    quickHeader()
-                    if (chosen.isEmpty()) emptyHint()
-                    else QuickLinkGrid(chosen, cellH, fill = true, modifier = Modifier.weight(0.72f * quickRows))
-                }
-            }
-        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(gap)) {
-            // 편집 중이거나 아주 작은 화면 — 최소 높이를 지키고 스크롤.
-            item { DestinationGrid(dest, 2, blockH, compact) }
-            if (quickLinks.isNotEmpty()) {
-                item { quickHeader() }
-                if (editingQuick) item {
-                    QuickLinkEditor(quickLinks, chosenKeys) { QuickLinkStore.set(context, it) }
-                } else {
-                    if (chosen.isEmpty()) item { emptyHint() }
-                    if (chosen.isNotEmpty()) item { QuickLinkGrid(chosen, cellH) }
-                }
-            }
-        }
+            val fs = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val avail = maxHeight - pad.calculateTopPadding() - pad.calculateBottomPadding()
+            val rowH = avail / ((dest.size + 1) / 2)
+            DestinationGrid(dest, 2, null, compact = rowH < (68 + 60 * fs).dp, modifier = Modifier.padding(pad).fillMaxSize())
         }
     }
 }
 
-/** ⊞ 모든 기능의 여덟 곳 — 아이콘은 버튼 결이 바깥 세트면 그 세트, 아니면 머티리얼(기본 묶음 + MaterialExtraIcons + 앱의 머티리얼 그림). [go] 는 고른 뒤 할 일을 감쌉니다. */
+/** ⊞ 모든 기능의 열 곳 — 아이콘은 버튼 결이 바깥 세트면 그 세트, 아니면 머티리얼(기본 묶음 + MaterialExtraIcons + 앱의 머티리얼 그림). [go] 는 고른 뒤 할 일을 감쌉니다. */
 private fun axisDestinations(
     alimUnread: Int,
     onOpenTab: (Int) -> Unit,
     onOpenAlim: () -> Unit,
     onOpenWeather: () -> Unit,
+    onOpenPenalty: () -> Unit,
+    onOpenHanaNews: () -> Unit,
     go: (() -> Unit) -> Unit,
 ): List<Destination> =
     listOf(
@@ -1008,12 +927,15 @@ private fun axisDestinations(
         Destination("클래스룸", { AppIcons.block("classroom")?.let { rememberVectorPainter(it) } ?: painterResource(R.drawable.ic_school) }, Color(0xFF2FB67C), "공지·과제·자료") { go { onOpenTab(TabIndex.CLASSROOM) } },
         Destination("알리미", { AppIcons.block("alim")?.let { rememberVectorPainter(it) } ?: painterResource(R.drawable.ic_inbox) }, Color(0xFFFF6B6B), if (alimUnread > 0) "안 읽은 알리미 ${alimUnread}건" else "학교에서 온 알림", alimUnread) { go(onOpenAlim) },
         Destination("날씨", { rememberVectorPainter(AppIcons.block("weather") ?: MaterialExtraIcons.WbSunny) }, Color(0xFF3B9BF5), "시간별·주간 예보") { go(onOpenWeather) },
+        // (2026-12-05) 바로 가기를 없애며 그 후보였던 두 곳을 블록으로 — 아이폰 '전체'와 같음.
+        Destination("상벌점", { painterResource(R.drawable.ic_merit) }, Color(0xFFE0883A), "상점·벌점 기록") { go(onOpenPenalty) },
+        Destination("하나뉴스", { painterResource(R.drawable.ic_newspaper) }, Color(0xFFD8629A), "학교 홈페이지 소식") { go(onOpenHanaNews) },
     )
 
 /** 투어 그림·연습용 — 모든 기능의 블록 몇 개를 실제 모양 그대로. [names] 순서로 [columns] 칸씩, 누르면 [onOpen](이름). */
 @Composable
 internal fun AxisDestinationsPreview(names: List<String>, modifier: Modifier = Modifier, columns: Int = 2, onOpen: (String) -> Unit = {}) {
-    val all = axisDestinations(3, {}, {}, {}) { }.map { d -> Destination(d.label, d.icon, d.color, d.hint, d.badge) { onOpen(d.label) } }
+    val all = axisDestinations(3, {}, {}, {}, {}, {}) { }.map { d -> Destination(d.label, d.icon, d.color, d.hint, d.badge) { onOpen(d.label) } }
     DestinationGrid(names.mapNotNull { n -> all.find { it.label == n } }, columns, 124.dp, compact = false, modifier = modifier)
 }
 
@@ -1022,7 +944,7 @@ internal fun AxisDestinationsPreview(names: List<String>, modifier: Modifier = M
 private fun hairline(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
 
 /**
- * 여덟 곳을 카드 하나에 [columns] 칸씩 — 칸마다 따로 띄운 카드가 여럿이면 빽빽해 보여(구멍이 숭숭) 한 장으로 묶고 가는 선으로
+ * 열 곳을 카드 하나에 [columns] 칸씩 — 칸마다 따로 띄운 카드가 여럿이면 빽빽해 보여(구멍이 숭숭) 한 장으로 묶고 가는 선으로
  * 나눕니다. 칸 높이는 [cellHeight].
  */
 @Composable
@@ -1064,71 +986,6 @@ private fun DestinationCell(d: Destination, modifier: Modifier, compact: Boolean
         }
         Spacer(Modifier.weight(1f))
         Text(d.hint, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** 바로 가기 편집 — 고른 칸이 위(순서대로, 위·아래 화살표), 고르지 않은 칸이 아래. 스위치를 켜면 끝에 붙습니다. 바꾸는 즉시 저장. */
-@Composable
-private fun QuickLinkEditor(all: List<QuickLink>, chosen: List<String>, onChange: (List<String>) -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val rows = chosen.mapNotNull { k -> all.find { it.key == k } } + all.filter { it.key !in chosen }
-    com.skh.hihanaevo.ui.OneUiGroupColumn {
-        rows.forEachIndexed { i, q ->
-            val at = chosen.indexOf(q.key)
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(28.dp).clip(CircleShape).background(q.color), contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.Icon(q.icon(), contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-                Spacer(Modifier.width(12.dp))
-                Text(q.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), color = if (at >= 0) scheme.onSurface else scheme.onSurfaceVariant)
-                if (at >= 0) {
-                    androidx.compose.material3.IconButton(onClick = { onChange(chosen.toMutableList().apply { add(at - 1, removeAt(at)) }) }, enabled = at > 0) {
-                        androidx.compose.material3.Icon(Icons.Default.KeyboardArrowUp, contentDescription = "${q.label} 위로")
-                    }
-                    androidx.compose.material3.IconButton(onClick = { onChange(chosen.toMutableList().apply { add(at + 1, removeAt(at)) }) }, enabled = at < chosen.lastIndex) {
-                        androidx.compose.material3.Icon(Icons.Default.KeyboardArrowDown, contentDescription = "${q.label} 아래로")
-                    }
-                }
-                com.skh.hihanaevo.ui.OneUiSwitch(at >= 0, { on -> onChange(if (on) chosen + q.key else chosen - q.key) })
-            }
-            if (i != rows.lastIndex) com.skh.hihanaevo.ui.OneUiDivider()
-        }
-    }
-}
-
-/** 바로 가기 — 여덟 곳처럼 카드 한 장에 세 칸씩, 가는 선으로 나눕니다. */
-@Composable
-private fun QuickLinkGrid(links: List<QuickLink>, cellHeight: Dp, fill: Boolean = false, modifier: Modifier = Modifier) {
-    OneUiCard(modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-        val line = hairline()
-        links.chunked(3).forEachIndexed { r, row ->
-            if (r > 0) Box(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(0.7.dp).background(line))
-            Row(Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1f) else Modifier.height(cellHeight))) {
-                for (c in 0 until 3) {
-                    if (c > 0) Box(Modifier.padding(vertical = 14.dp).width(0.7.dp).fillMaxHeight().background(if (c < row.size) line else Color.Transparent))
-                    val q = row.getOrNull(c)
-                    if (q != null) QuickLinkCell(q, Modifier.weight(1f).fillMaxHeight(), cellHeight) else Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-/** 바로 가기 칸 — 색 원 아이콘과 이름만. */
-@Composable
-private fun QuickLinkCell(q: QuickLink, modifier: Modifier, height: Dp) {
-    Column(
-        modifier
-            .alpha(if (q.dim) 0.5f else 1f)
-            .clickable(onClick = q.open)
-            .padding(horizontal = 8.dp, vertical = if (height < 84.dp) 8.dp else 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(q.color), contentAlignment = Alignment.Center) {
-            androidx.compose.material3.Icon(q.icon(), contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-        }
-        Text(q.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

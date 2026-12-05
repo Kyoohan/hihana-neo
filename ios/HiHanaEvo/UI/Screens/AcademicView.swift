@@ -16,7 +16,7 @@ struct AcademicView: View {
                 AcademicErrorBlock(error: error, onRetry: { Task { await model.loadSchedule(force: true) } }, onOpenAccount: { model.nav.present(AccountDialog()) })
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             } else {
-                if let exam = examDday(model.schedule, today: today) {
+                if let exam = examDday(model.schedule, today: today, grade: Prefs.shared.studentGrade) {
                     ExamDdayCard(exam: exam).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 }
                 if model.scheduleLoading && merged.isEmpty {

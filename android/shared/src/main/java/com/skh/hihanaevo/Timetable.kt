@@ -154,8 +154,21 @@ data class StudySession(val name: String, val start: Int, val end: Int)
 
 // MARK: - 수업 모델
 
-data class Lesson(val subject: String, val room: String?) {
-    val isFree: Boolean get() = room == null
+/**
+ * 시험 날 교시의 성격 — 평소 수업이면 null. 시험 날엔 시간표를 통째로 무시하고 이 표시가 붙은 교시만 넣습니다([Timetable.examDay]).
+ */
+enum class ExamRole {
+    /** 내 시험이 있는 교시 — 과목·고사실. */
+    EXAM,
+    /** 내 시험이 없는 교시 — 자습(전날 1타임 면학 위치). */
+    SELF_STUDY,
+    /** 개별 공지(내 고사장)를 아직 못 받아 시험인지 모르는 교시 — "1교시 시험". */
+    PENDING,
+}
+
+data class Lesson(val subject: String, val room: String?, val exam: ExamRole? = null) {
+    /** 공강 — 교실이 없는 평소 수업. 시험 날 교시는 장소를 몰라도(자습 위치 모름) 공강이 아닙니다. */
+    val isFree: Boolean get() = room == null && exam == null
 
     /**
      * 포털 과목명은 "스포츠 생활1(남)(5반) 김응주 /" 처럼 끝에 담당 선생님과 빗금이 붙어 옵니다.
@@ -182,6 +195,11 @@ data class Lesson(val subject: String, val room: String?) {
      */
     val iconKey: String
         get() {
+            when (exam) {
+                ExamRole.SELF_STUDY -> return "chair"
+                ExamRole.PENDING -> return "edit_note"
+                else -> Unit
+            }
             if (isFree) return "free_breakfast"
             val s = subject
             fun any(vararg words: String) = words.any { s.contains(it) }
@@ -276,7 +294,11 @@ data class Block(val kind: BlockKind, val start: LocalDateTime, val end: LocalDa
 
     val statusLabel: String
         get() = when (kind) {
-            is BlockKind.LessonKind -> if (kind.lesson.isFree) "${kind.period}교시 · 공강" else "${kind.period}교시 수업 중"
+            is BlockKind.LessonKind -> when (kind.lesson.exam) {
+                ExamRole.EXAM, ExamRole.PENDING -> "${kind.period}교시 시험"
+                ExamRole.SELF_STUDY -> "${kind.period}교시 자습"
+                null -> if (kind.lesson.isFree) "${kind.period}교시 · 공강" else "${kind.period}교시 수업 중"
+            }
             is BlockKind.StudyKind -> kind.session.name
             is BlockKind.GapKind -> kind.gap.label
             is BlockKind.OutingKind -> (if (kind.outing.overnight) "외박" else "외출") + (if (kind.outing.pending) " · 승인 대기" else "")
@@ -337,7 +359,11 @@ data class Block(val kind: BlockKind, val start: LocalDateTime, val end: LocalDa
 
     val accent: Accent
         get() = when (kind) {
-            is BlockKind.LessonKind -> if (kind.lesson.isFree) Accent.FREE else Accent.LESSON
+            is BlockKind.LessonKind -> when {
+                kind.lesson.exam == ExamRole.SELF_STUDY -> Accent.STUDY
+                kind.lesson.isFree -> Accent.FREE
+                else -> Accent.LESSON
+            }
             is BlockKind.StudyKind -> kind.place?.accent ?: Accent.IDLE
             is BlockKind.GapKind -> kind.gap.accent
             is BlockKind.OutingKind -> Accent.OUTING
@@ -682,7 +708,9 @@ object Timetable {
         val startOfDay = date.atStartOfDay()
         val endOfDay = startOfDay.plusDays(1)
         return when (stay) {
-            HomeStay.AWAY -> listOf(Block(BlockKind.BlankKind, startOfDay, endOfDay))
+            // 시험이 있는 날은 학교에 있으니 '귀가 중'으로 비우지 않습니다 — 실제 달력에선 겹치지 않지만, 보정 실수나
+            // 개발자 탭 시험 데모(귀가 주말에 켜도 시험 날 일과가 보이게)에서 시험 날이 사라지지 않게(2026-12-05).
+            HomeStay.AWAY -> if (examDay(date) != null) blocks else listOf(Block(BlockKind.BlankKind, startOfDay, endOfDay))
             HomeStay.RETURN -> {
                 // 귀교 시각 전은 비우고, 그 시각에 걸친 일정은 귀교 시각부터 남깁니다.
                 val cutoff = startOfDay.plusMinutes(homeReturnAt(date).toLong())
@@ -708,7 +736,145 @@ object Timetable {
         }
     }
 
+    // ---------- 시험 날 ----------
+
+    /** 시험 날 내 시험 한 칸 — 과목과 고사실("A302", 모르면 null). */
+    data class ExamSitting(val subject: String, val room: String?)
+
+    /**
+     * 시험 날 하루 — [sittings] 교시 → 내 시험, [known] 은 개별 공지(내 고사장)를 받아 내 시험을 아는지, [selfStudy] 는 시험이 없는
+     * 교시에 앉을 자리(전날 1타임 면학 위치, 모르면 null).
+     */
+    data class ExamDay(val sittings: Map<Int, ExamSitting>, val known: Boolean, val selfStudy: StudyPlace?)
+
+    @Volatile private var examDays: Map<LocalDate, ExamDay>? = null
+
+    /** 날짜별 시험 날 설치 — 앱(ExamSchedule)이 학사 달력과 개별 공지로 계산해 넘깁니다. */
+    fun installExamDays(byDate: Map<LocalDate, ExamDay>) {
+        examDays = byDate
+    }
+
+    fun examDaysInstalled(): Boolean = examDays != null
+
+    /** 그날이 시험 날이면 그 일과, 아니면 null. */
+    fun examDay(date: LocalDate): ExamDay? = examDays?.get(date)
+
+    /**
+     * 시험 날 교시 시각(자정 기준 분) — 2학기 중간고사 학생 연수 자료. 기말고사도 같다고 **가정**합니다(자료가 중간고사 것뿐).
+     * 교시마다 예비령(10분 전)에 입실합니다([EXAM_ENTRY_MINUTES]).
+     */
+    val examPeriodTimes: Map<Int, Pair<Int, Int>> = mapOf(
+        1 to (8 * 60 + 20 to 9 * 60 + 10),
+        2 to (9 * 60 + 30 to 10 * 60 + 20),
+        3 to (10 * 60 + 40 to 11 * 60 + 30),
+        4 to (13 * 60 + 0 to 13 * 60 + 50),
+    )
+
+    /** 예비령 — 교시 시작 몇 분 전에 입실하는지. */
+    const val EXAM_ENTRY_MINUTES = 10
+
+    /** 시험 날 점심 — 3교시 뒤 11:30~13:00. */
+    val examLunch: Pair<Int, Int> = (11 * 60 + 30) to (13 * 60)
+
+    /** 시험 날 저녁 — 17:30~18:50 (그 뒤 10분은 쉬는 시간, 19:00 1타임C). */
+    val examDinner: Pair<Int, Int> = (17 * 60 + 30) to (18 * 60 + 50)
+
+    /** 시험 날 면학 — 1타임을 A·B·C 셋으로 나눠 오후부터, 2타임은 평소 시각. (연수 자료, 기말도 같다고 가정) */
+    object ExamSessions {
+        val study1A = StudySession("면학 1타임A", 14 * 60 + 10, 15 * 60 + 30)
+        val study1B = StudySession("면학 1타임B", 16 * 60, 17 * 60 + 30)
+        val study1C = StudySession("면학 1타임C", 19 * 60, 21 * 60)
+        val study2 = StudySession("면학 2타임", 21 * 60 + 30, 23 * 60 + 10)
+    }
+
+    /** 시험 기간엔 도서관 2타임을 쓸 수 없습니다(연수 자료) — 2타임 장소가 도서관이면 장소 옆에 붙이는 말. */
+    const val EXAM_LIBRARY_NOTE = "시험 기간 도서관 2타임 사용 불가"
+
+    /** "8:10" 처럼 — 시각 앞자리 0 없이. */
+    private fun clock(minutes: Int): String = "${minutes / 60}:%02d".format(minutes % 60)
+
+    /** 시험 날 그 교시에 넣을 수업 — 내 시험 / 자습 / (개별 공지 전) 시험. 장소 문자열은 [Block.room] 으로 그대로 보입니다. */
+    private fun examLesson(day: ExamDay, period: Int): Lesson {
+        val selfRoom = day.selfStudy?.let { p -> listOfNotNull(p.name, p.detail?.takeIf { it.isNotBlank() }).joinToString(" ") }
+        val sitting = day.sittings[period]
+        return when {
+            sitting != null -> Lesson(sitting.subject, sitting.room, ExamRole.EXAM)
+            day.known -> Lesson("자습", selfRoom, ExamRole.SELF_STUDY)
+            else -> Lesson("시험", selfRoom, ExamRole.PENDING)
+        }
+    }
+
+    /**
+     * 시험 날 하루 — 기상 → 아침 → 입실 → 1~3교시(사이 20분 쉬는 시간) → 점심 → 4교시 → 면학 1타임A·B·C → 간식 → 2타임.
+     * 시험·개별 공지 전 교시 앞의 대기 구간엔 "8:10 입실" 처럼 입실 시각을 붙입니다(끼니 구간은 위젯이 이름으로 끼니를 찾으므로
+     * 이름은 그대로 두고 남은 시간 안내에). 1타임 A·B·C 장소는 그날 1타임 위치, 2타임은 그날 2타임 위치.
+     */
+    private fun examBlocks(date: LocalDate, day: ExamDay, placeFor: (PlanSlot) -> StudyPlace?): List<Block> {
+        val startOfDay = date.atStartOfDay()
+        fun at(minutes: Int): LocalDateTime = startOfDay.plusMinutes(minutes.toLong())
+        fun gapBlock(gap: Gap, from: Int, to: Int): Block = Block(BlockKind.GapKind(gap), at(from), at(to))
+
+        val place1 = placeFor(PlanSlot.weekday1)
+        val place2 = placeFor(PlanSlot.weekday2).let { p ->
+            if (p is StudyPlace.Library) StudyPlace.Library("${p.seat} · $EXAM_LIBRARY_NOTE") else p
+        }
+        val result = mutableListOf<Block>()
+        result += Block(BlockKind.BlankKind, at(0), at(wakeTime))
+
+        val periods = examPeriodTimes.toSortedMap()
+        var cursor = wakeTime
+        for ((p, t) in periods) {
+            val lesson = examLesson(day, p)
+            val next = NextUp.LessonNext(p, lesson)
+            val sitting = lesson.exam != ExamRole.SELF_STUDY
+            val entry = if (sitting) "${clock(t.first - EXAM_ENTRY_MINUTES)} 입실" else null
+            val caption = "${p}교시까지"
+            if (cursor == wakeTime) {
+                // 기상 → 아침(08:00까지) → 등교·입실.
+                val breakfastEnd = minOf(breakfast.second, t.first)
+                if (breakfastEnd > cursor) {
+                    result += gapBlock(Gap("아침시간", "아침시간", entry?.let { "$it · $caption" } ?: caption, next, Accent.BREAKFAST), cursor, breakfastEnd)
+                    cursor = breakfastEnd
+                }
+                if (t.first > cursor) {
+                    val label = entry ?: "등교 및 조회"
+                    result += gapBlock(Gap(label, label, caption, next, Accent.LESSON), cursor, t.first)
+                }
+            } else if (cursor < t.first) {
+                if (cursor == examLunch.first && t.first == examLunch.second) {
+                    // 점심 이름은 그대로("점심시간") — 위젯이 이 이름으로 급식 메뉴를 띄웁니다.
+                    result += gapBlock(Gap("점심시간", "점심시간", entry?.let { "$it · $caption" } ?: caption, next, Accent.LUNCH), cursor, t.first)
+                } else {
+                    val label = entry?.let { "쉬는 시간 · $it" } ?: "쉬는 시간"
+                    result += gapBlock(Gap(label, "쉬는 시간", caption, next, Accent.BREAK_TIME), cursor, t.first)
+                }
+            }
+            result += Block(BlockKind.LessonKind(p, lesson), at(t.first), at(t.second))
+            cursor = t.second
+        }
+
+        val s = ExamSessions
+        fun study(session: StudySession, place: StudyPlace?) = Block(BlockKind.StudyKind(session, place), at(session.start), at(session.end))
+        fun nextOf(session: StudySession, place: StudyPlace?) = NextUp.StudyNext(session, place)
+
+        if (cursor < s.study1A.start) {
+            result += gapBlock(Gap("쉬는 시간", "쉬는 시간", "1타임A까지", nextOf(s.study1A, place1), Accent.BREAK_TIME), cursor, s.study1A.start)
+        }
+        result += study(s.study1A, place1)
+        result += gapBlock(Gap("휴식", "휴식", "1타임B까지", nextOf(s.study1B, place1), Accent.BREAK_TIME), s.study1A.end, s.study1B.start)
+        result += study(s.study1B, place1)
+        result += gapBlock(Gap("저녁시간", "저녁시간", "1타임C까지", nextOf(s.study1C, place1), Accent.DINNER), examDinner.first, examDinner.second)
+        result += gapBlock(Gap("쉬는 시간", "쉬는 시간", "1타임C까지", nextOf(s.study1C, place1), Accent.BREAK_TIME), examDinner.second, s.study1C.start)
+        result += study(s.study1C, place1)
+        result += gapBlock(Gap("간식시간", "간식시간", "2타임까지", nextOf(s.study2, place2), Accent.SNACK), snack.first, snack.second)
+        result += study(s.study2, place2)
+        result += Block(BlockKind.BlankKind, at(s.study2.end), at(24 * 60))
+        return result
+    }
+
     private fun baseBlocks(date: LocalDate, placeFor: (PlanSlot) -> StudyPlace?): List<Block> {
+        // 시험 날은 시간표·수업·0타임·평소 면학 블록을 통째로 시험 일과로 바꿉니다. 외출·귀가·심야면학은 이 뒤 단계가 그대로 얹습니다.
+        examDay(date)?.let { return examBlocks(date, it, placeFor) }
         val startOfDay = date.atStartOfDay()
         fun at(minutes: Int): LocalDateTime = startOfDay.plusMinutes(minutes.toLong())
 
@@ -898,6 +1064,8 @@ object Timetable {
     private fun sameLesson(a: Block?, b: Block): Boolean {
         val x = a?.kind as? BlockKind.LessonKind ?: return false
         val y = b.kind as? BlockKind.LessonKind ?: return false
+        // 시험 날 교시(시험·자습)는 이름이 같아도 교시마다 따로 — "1교시 시험" 다음이 "2교시 시험"으로 보이게.
+        if (x.lesson.exam != null || y.lesson.exam != null) return false
         return !x.lesson.isFree && x.lesson.subject == y.lesson.subject && x.lesson.room == y.lesson.room
     }
 }

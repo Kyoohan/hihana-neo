@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /*
  * 앱 공지 팝업 올리기·내리기 — 요약 서버의 PUT·DELETE /notice 를 부릅니다(2026-12-02: wrangler kv 로 KV 에 직접 쓰던 것을 바꿈 —
- * 서버가 칸을 검사하고 id·기본 버튼 글자를 붙이므로 관리자 앱과 같은 규칙으로 저장되고, wrangler 로그인 없이 토큰만 있으면 됩니다).
- * 토큰은 ~/.hihana/admin_token (서버 FEEDBACK_TOKEN 과 같은 값).
+ * 서버가 칸을 검사하고 id·기본 버튼 글자를 붙이므로 운영 도구와 같은 규칙으로 저장되고, wrangler 로그인 없이 토큰만 있으면 됩니다).
+ * 토큰은 서버 FEEDBACK_TOKEN 과 같은 값.
  * 앱(RemoteNotice)은 실행·복귀 때(15분에 한 번까지) /notice 를 읽어 처음 보는 공지면 띄우고, 닫으면 그 공지는 다시 띄우지 않습니다.
  * 새로 올리면 새 id 라 다시 뜹니다. 공지는 한 번에 하나 — 올리면 지금 것을 바꿔 끼웁니다. 서버 캐시 때문에 1분 안팎으로 퍼집니다.
  *
@@ -36,7 +36,7 @@ const USAGE = `사용법: node notice.mjs "제목" "본문" [--os android|ios] [
                      [--action update | --link https://…] [--button 글자] [--urgent] [--repeat] [--push]
        node notice.mjs --show | --clear`;
 
-// 서버 오류 코드(noticeAdmin)를 사람 말로 — 관리자 앱(NoticeAdmin.kt)과 같은 문구.
+// 서버 오류 코드(noticeAdmin)를 사람 말로 — 관리 도구와 같은 문구.
 const REASONS = {
   forbidden: "서버가 토큰을 받지 않습니다. 요약 서버의 FEEDBACK_TOKEN 이 ~/.hihana/admin_token 과 같은지 보세요.",
   bad_json: "보낸 내용을 서버가 읽지 못했습니다.",

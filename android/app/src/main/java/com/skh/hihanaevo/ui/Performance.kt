@@ -30,7 +30,7 @@ object PerformanceMode {
 }
 
 /**
- * 서리 유리의 불투명도 — 카드·칩·보조 버튼·게시판 세그먼트가 뒤 배경 위에 얹는 면 색의 알파. 기본 0.5(배경이 반쯤 비침).
+ * 서리 유리의 불투명도 — 카드·칩·보조 버튼·게시판 세그먼트가 뒤 배경 위에 얹는 면 색의 불투명도 값. 기본 0.5(배경이 반쯤 비침).
  * 성능 모드에서는 흐림이 없어 쓰이지 않습니다. 설정 → 화면 → 성능에서 조절.
  */
 object FrostOpacity {
@@ -169,7 +169,8 @@ object NewSettingDots {
 
     fun load(context: Context, version: String) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val current = version.removeSuffix("-dev").removeSuffix("-alpha")
+        // 빌드 꼬리("16.0-dev" 등)는 떼고 숫자 버전만 씁니다.
+        val current = version.substringBefore('-')
         val installed = prefs.getString(KEY_INSTALLED, null)
         // 이 기능 이전 버전에서 올라온 사람은 마지막으로 본 버전(새 버전 알림)을 출발점으로 씁니다.
         val previous = installed ?: context.applicationContext.getSharedPreferences("whats_new", Context.MODE_PRIVATE)

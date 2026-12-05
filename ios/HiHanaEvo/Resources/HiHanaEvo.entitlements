@@ -4,7 +4,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.skh.hihanaevo</string>
+		<string>group.$(HH_BUNDLE_BASE)</string>
 	</array>
 </dict>
 </plist>

@@ -2019,7 +2019,7 @@ private fun ColumnScope.NavigatePage() {
     OneUiCard(Modifier.fillMaxWidth()) {
         TourRow(rememberVectorPainter(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowForward), TourBlue, "옆으로 밀어 홈 ↔ 타임라인", "홈에서 왼쪽으로 밀면 타임라인, 다시 오른쪽으로 밀면 홈입니다. 하단 바의 칸을 눌러도 됩니다.")
         RowGap()
-        TourRow(rememberVectorPainter(com.skh.hihanaevo.ui.MaterialExtraIcons.GridOn), TourViolet, "⊞ 전체", "타임라인에서 한 번 더 밀거나 ⊞ 를 누르면 시간표·급식·게시판 같은 여덟 곳이 모인 화면이 올라옵니다. 아래 바로 가기에는 좌석·교과교실·심야면학처럼 자주 여는 곳을 '편집'으로 골라 둡니다.")
+        TourRow(rememberVectorPainter(com.skh.hihanaevo.ui.MaterialExtraIcons.GridOn), TourViolet, "⊞ 전체", "타임라인에서 한 번 더 밀거나 ⊞ 를 누르면 시간표·급식·게시판·상벌점·하나뉴스 같은 열 곳이 한 화면에 모입니다.")
         RowGap()
         TourRow(rememberVectorPainter(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowLeft), TourGreen, "그 자리에서 이어 열기", "고른 화면과 게시글은 같은 자리에서 옆으로 열립니다. 왼쪽 위 < 나 뒤로 가기로 한 단계씩 돌아갑니다.")
         RowGap()

@@ -199,7 +199,9 @@ internal fun TodayDashboard(
     // 바꾸지 않고, 앱으로 돌아오거나 다른 화면에서 홈으로 돌아올 때 새로 읽습니다.
     var briefSeen by remember(today) { mutableStateOf(MorningBrief.seen(context, today)) }
     val briefBeforeNoon = now.toLocalTime().isBefore(java.time.LocalTime.of(12, 10))
-    val dailyBriefTop = briefBeforeNoon || !briefSeen
+    // 시험 기간(시험 카드가 뜨는 동안)엔 늘 맨 위 — 오후에 아래로 밀리면 고사장·다음 시험을 찾으러 내려가야 해서(2026-12-05 요청).
+    val examCard = remember(now, ExamSchedule.revision) { ExamSchedule.card(now) }
+    val dailyBriefTop = examCard != null || briefBeforeNoon || !briefSeen
     var briefOnScreen by remember { mutableStateOf(false) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(today, morningBrief != null) {
@@ -233,6 +235,10 @@ internal fun TodayDashboard(
             },
         )
     }
+    // 시험 날(시험 전날 18시부터는 '내일 시험')엔 데일리 브리핑을 빼고 그 자리에 시험 카드 — 자리(맨 위·맨 아래)는 브리핑 규칙 그대로.
+    val briefSlot: @Composable (Modifier) -> Unit = { m ->
+        if (examCard != null) ExamDayCardHost(examCard, m) else dailyBrief(m)
+    }
     val gap = if (lanes > 1) 16.dp else 12.dp
     // 폰·태블릿 모두 — '지금' 아래 두 기둥(급식·게시판 | 클래스룸·오늘 일정)과 날씨·시험 칸([BentoHome]).
     // 태블릿은 아이패드 홈처럼 왼쪽 기둥(브리핑·지금·날씨|시험)과 오른쪽 두 기둥으로 나란히.
@@ -241,7 +247,7 @@ internal fun TodayDashboard(
             // 데일리 브리핑은 맨 위('지금' 위)거나, 이미 봤고 12:10 이 지났으면 맨 아래(날씨·시험 줄 밑).
             BentoHome(
                 wide = lanes > 1,
-                top = { if (dailyBriefTop) dailyBrief(Modifier) },
+                top = { if (dailyBriefTop) briefSlot(Modifier) },
                 today = today,
                 now = now,
                 currentBlock = currentBlock,
@@ -264,7 +270,7 @@ internal fun TodayDashboard(
                 weather = { m ->
                     if (homeStayExtras == null) WeatherTile(onOpen = { weatherUntil = java.time.LocalDateTime.MAX }, modifier = m)
                 },
-                bottom = { if (!dailyBriefTop) dailyBrief(Modifier) },
+                bottom = { if (!dailyBriefTop) briefSlot(Modifier) },
                 onOpenMeal = { onNavigateToTab(TabIndex.MEAL) },
                 onOpenMealTomorrow = { onOpenMealDay(today.plusDays(1)) },
                 tomorrowMeals = tomorrowMeals,
@@ -646,7 +652,7 @@ private fun ScheduleMiniCard(
     skipToday: Boolean = false,
 ) {
     // 시험 D-day 와 앞 3건은 일정·날짜·학년이 바뀔 때만 — 재구성마다 전체 일정을 거르고 정렬하면 이 카드 하나에 10ms 가 들었습니다.
-    val exam = remember(schedule, today) { examDday(schedule, today) }
+    val exam = remember(schedule, today, studentGrade) { examDday(schedule, today, studentGrade) }
     val visible = remember(schedule, today, studentGrade, extras, skipToday) {
         Agenda.merge(schedule, studentGrade, extras, today).filter { !skipToday || it.daysFrom(today) != 0L }.take(3)
     }

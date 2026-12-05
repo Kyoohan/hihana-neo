@@ -2,7 +2,7 @@ import Foundation
 import UserNotifications
 
 /*
- * 원격 공지 — 안드로이드 RemoteNotice.kt 와 같은 서버 공지(summary-worker /notice, 관리자 앱·`node notice.mjs` 로 올림)를 앱을 열 때 한 번 띄웁니다.
+ * 원격 공지 — 안드로이드 RemoteNotice.kt 와 같은 서버 공지(summary-worker /notice, 관리 도구·`node notice.mjs` 로 올림)를 앱을 열 때 한 번 띄웁니다.
  * 업데이트가 아니어도 중요한 안내를 알리려는 것. 닫은 공지(id)는 다시 띄우지 않습니다(repeat 공지는 다음 날 다시).
  * 칸의 뜻은 summary-worker/src/index.ts 의 noticeAdmin 위 설명이 기준입니다.
  */
@@ -105,7 +105,10 @@ enum RemoteNoticeStore {
         var req = URLRequest(url: endpoint)
         req.timeoutInterval = 8
         req.setValue("hihana-neo", forHTTPHeaderField: "x-app")
+        // 시뮬레이터는 세지 않습니다(2026-12-02) — 시험하며 지웠다 깔 때마다 새 번호가 생겨 사용자 수가 부풀었습니다.
+        #if !targetEnvironment(simulator)
         if countUser { req.setValue(installID(), forHTTPHeaderField: "x-install") }
+        #endif
         req.setValue("ios", forHTTPHeaderField: "x-platform")
         req.setValue(version, forHTTPHeaderField: "x-version")
         guard let (data, resp) = try? await URLSession.shared.data(for: req), let code = (resp as? HTTPURLResponse)?.statusCode,
@@ -163,7 +166,7 @@ enum RemoteNoticeStore {
         if n.update {
             // 업데이트 공지는 새 버전이 확실히 있을 때만 알립니다 — 이미 최신인 사람을 깨워 '업데이트하세요'라고 하지 않게.
             // 백그라운드로 새로 뜬 앱은 받아 둔 결과(available)가 비어 있어, 확인한 적이 없으면(최신 여부를 모르면) 6시간 간격을 무시하고 묻습니다.
-            // 이 빌드의 경로 그대로(알파는 알파 서버) — 채널을 바꾸지 않습니다. 모르거나 최신이면 알리지 않고(pushed 에도 안 적음) 다음에 다시 봅니다.
+            // 이 빌드의 경로 그대로(빌드마다 업데이트를 받는 곳) — 채널을 바꾸지 않습니다. 모르거나 최신이면 알리지 않고(pushed 에도 안 적음) 다음에 다시 봅니다.
             let updater = AppUpdater.shared
             await updater.check(force: updater.available == nil && !updater.upToDate)
             guard updater.available != nil else { return }

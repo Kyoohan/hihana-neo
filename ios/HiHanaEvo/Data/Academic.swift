@@ -218,9 +218,11 @@ enum AcademicAPI {
         return ScheduleFetch(entries: ordered.flatMap { (try? $0.get()) ?? [] }, failedDays: failed)
     }
 
+    /// 정기고사 이름인지 — 공백을 뺀 이름이 "(N학기)중간고사|기말고사(괄호)" 꼴일 때만. 예전엔 '중간고사'·'기말고사'가 들어가기만
+    /// 하면 시험으로 봐 "기말고사 학생 연수"·"중간고사 이의제기" 같은 행사가 D-day 로 떴습니다(2026-12-05 제보).
     static func isExamName(_ name: String) -> Bool {
-        let c = name.replacingOccurrences(of: " ", with: "")
-        return c.contains("중간고사") || c.contains("기말고사")
+        let c = name.components(separatedBy: .whitespacesAndNewlines).joined()
+        return c.range(of: #"^(\d학기)?(중간|기말)고사(\(.*\))?$"#, options: .regularExpression) != nil
     }
 
     private static let rowDateKeys = ["sch_date", "sch_day", "sch_st_day", "sch_start_day", "sch_sdate", "sch_st_date", "st_day", "start_day",
@@ -553,7 +555,17 @@ final class BoardReadStore {
 
 // MARK: - 시험 D-day · 면학감독
 
-/// 중간·기말고사 중 오늘 이후 가장 가까운 것 — '다짐고사' 같은 다른 고사는 대상이 아닙니다.
+/// 다가오는 정기고사 — 학사 달력(SemesterCalendar)이 책임지는 기간엔 그 표의 내 학년 시험을 먼저 쓰고, 표에 남은 시험이 없을
+/// 때만 포털 학사일정에서 찾되 표의 기간 밖(2027년 등) 날짜만 봅니다. 여러 날 시험은 첫날 기준, 시험 중이면 오늘(D-day).
+func examDday(_ entries: [HanaScheduleEntry], today: LocalDate, grade: Int) -> ExamDday? {
+    if let t = SemesterCalendar.nextExamTerm(from: today, grade: grade) {
+        let date = t.start > today ? t.start : today
+        return ExamDday(name: t.name, date: date, days: LocalDate.days(from: today, to: date))
+    }
+    return examDday(entries.filter { !SemesterCalendar.covers($0.date) }, today: today)
+}
+
+/// 포털 학사일정의 중간·기말고사 중 오늘 이후 가장 가까운 것 — '다짐고사' 같은 다른 고사는 대상이 아닙니다.
 func examDday(_ entries: [HanaScheduleEntry], today: LocalDate) -> ExamDday? {
     entries.filter { AcademicAPI.isExamName($0.name) }
         .map { ExamDday(name: $0.name, date: $0.date, days: LocalDate.days(from: today, to: $0.date)) }

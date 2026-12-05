@@ -1,0 +1,1873 @@
+
+
+
+
+<!DOCTYPE html>
+<html lang="ko">
+	<head>
+		<meta charset="utf-8"/>
+		<meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+		<meta http-equiv="Content-Script-Type" content="text/javascript">
+		<meta http-equiv="Content-Style-Type" content="text/css">
+		<meta http-equiv="cache-control" content="no-cache"/>
+		<meta http-equiv="expires" content="0"/>
+		<meta http-equiv="pragma" content="no-cache"/>
+		<meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
+		<meta name="format-detection" content="telephone=no"/>
+
+		<title>하나고등학교</title>
+		<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon" />
+		
+   	 	<link rel="stylesheet" href="/assets/css/jquery-ui.min.css">
+  	 	<link rel="stylesheet" href="/assets/css/swiper.min.css">
+		<link rel="stylesheet" href="/assets/css/style.css?ver=2026102934">
+		
+		<script src="/assets/js/jquery-3.3.1.min.js"></script>
+	    <script src="/assets/js/jquery-ui.min.js"></script>
+	    <script src="/assets/js/swiper.min.js"></script>
+	    <script src="/assets/js/script.js"></script>
+	    
+	    <!-- 2020 05 07 수정 -->
+	    <script src="https://code.jquery.com/jquery-1.12.4.js"></script> 
+  		<script src="https://code.jquery.com/ui/1.12.1/jquery-ui.js"></script> 
+  		
+  		<script>
+	  		$(document).ready(function() {
+	  		});  			
+  		</script>
+  		
+  		<style type="text/css">
+			@media print {
+				#header,#footer { display:none; }
+				.contentPage .comNav { display:none; }
+				.contentPage .subContent .titleArea { display:none; }
+			}
+			/* @media print and (color) {
+				* {
+						-webkit-print-color-adjust: exact;
+     				 	print-color-adjust: exact;
+				}
+			} */
+		</style>
+<!-- Global site tag (gtag.js) - Google Analytics -->
+<!--<script async src="https://www.googletagmanager.com/gtag/js?id=UA-149279647-1"></script>-->
+<script>
+//  window.dataLayer = window.dataLayer || [];
+//  function gtag(){dataLayer.push(arguments);}
+//  gtag('js', new Date());
+
+//  gtag('config', 'UA-149279647-1');
+</script>
+	</head>
+
+	<body>
+		
+
+
+
+
+
+
+<script type="text/javascript">
+	$(document).ready(function() {
+		//fn_header();
+		
+		$("#subPage .contentPage .comNav .selectbox:eq(0) select").change(function() {
+			location.href = $(this).val();
+		});
+		$("#subPage .contentPage .comNav .selectbox:eq(1) select").change(function() {
+			location.href = $(this).val();
+		});
+		
+		$("#layer_paper #sel_mail_host").change(function() {
+			$("#layer_paper #mail_host").val($(this).val());
+		});
+	});
+	
+	$(window).load(function() {
+		fn_header();
+	});
+	
+	function moveGnb(url) {		
+		location.href = url;
+	};
+	
+	function getGnbMenu() {
+		$.ajax({
+			url : "/headerGnb.ajax",
+			type : "POST",
+			dataType : "json",
+			data : {
+				menu_href: $(location).attr("pathname")
+			},
+			success : function(data) {
+				console.log(data);
+				
+				var selbox01 = "", selbox02 = "";
+				var d2_totalnum = 0, d2_thisnum = 0;
+				var prevHref = "", nextHref = "";
+				var menuObj = {};
+				
+				$(data.gnbMenu).each(function(idx, item) {
+					
+					if (item.menu_depth == 0) {
+						selbox01 += "<option value='" +item.menu_key+ "' data-url='" +item.menu_href+ "' data-pmenukey='" +item.p_menu_key+ "'>" +item.menu_name+ "</option>";						
+					} else if (item.menu_depth == 1) {
+						d2_totalnum++;
+						menuObj[d2_totalnum] = item.menu_href;
+						
+						if (item.p_menu_key == data.pmenuKey) {							
+							selbox02 += "<option value='" +item.menu_key+ "' data-url='" +item.menu_href+ "' data-pmenukey='" +item.p_menu_key+ "'>" +item.menu_name+ "</option>";
+							
+							if (item.menu_key == data.menuKey) {
+								d2_thisnum = d2_totalnum;
+							}
+						}						
+					}
+				});
+				
+				$("#subPage .contentPage .comNav .selectbox:eq(0) select").html(selbox01);	
+				$("#subPage .contentPage .comNav .selectbox:eq(1) select").html(selbox02);
+				
+				$("#subPage .contentPage .comNav .selectbox:eq(0) select").val(data.pmenuKey);
+				$("#subPage .contentPage .comNav .selectbox:eq(1) select").val(data.menuKey);
+				
+				if (d2_thisnum == 1) {
+					prevHref = "/main.do";
+					nextHref = menuObj[d2_thisnum+1];
+				} else if (d2_thisnum == d2_totalnum) {
+					prevHref = menuObj[d2_thisnum-1];
+					nextHref = "/main.do"
+				} else {
+					prevHref = menuObj[d2_thisnum-1];
+					nextHref = menuObj[d2_thisnum+1];
+				}
+				
+				$(".titleArea .leftArrow").attr("href",prevHref);
+				$(".titleArea .rightArrow").attr("href",nextHref);
+				
+				fn_header();
+			}
+		});
+	};
+	
+	var swiper_gallery;
+	function openGallery(bbs_idx, sort) {		
+		$.ajax({
+			url: "/board/galleryInfo.ajax",
+			type: "POST",
+			data: {
+				bbs_idx: bbs_idx,
+				image_sort: sort
+			},
+			dataType: "json",
+			success: function(data){
+				console.log(data);
+				
+				var html = "";
+				$(data.galleryInfo).each(function(idx, item) {
+					if (idx == 0) {
+						$("#layer_gallery .title").text(item.bbs_subject);
+						$("#layer_gallery .btn.normal").attr("href","javascript:moveListPage('/board/hananewsDetail.do'," +item.bbs_idx+ ")");
+					}
+					
+					html += "<div class='swiper-slide imgSize' style='background:url(" + item.image_path + ") no-repeat center;background-size: 100%;'>";
+					html += "	<img src='" +item.image_path+ "' alt=''>";
+					html += "</div>";
+				});
+				
+				$("#layer_gallery .swiper-wrapper").html(html);				
+				$("#layer_gallery").show();
+				
+				swiper_gallery = new Swiper('.gallerySwiper', {
+					slidesPerView: 1,
+		            loop: true,
+			       /*  pagination: {
+			        	el: ".swiper-pagination",
+			        	clickable: true
+			        }, */
+			        autoplay: {
+			        	delay: 1500,
+			        	disableOnInteraction: false
+			        },
+			        navigation: {
+			            nextEl: '.swiper-button-next',
+			            prevEl: '.swiper-button-prev'
+			        }
+			    });
+			}
+		});
+	};
+	
+	function closeLayerGallery(){
+		swiper_gallery.destroy(true);
+		layerClose();
+	};
+	
+	function openMailsend(type) {
+		var html = "";
+		
+		if ("sexual" == type) {
+			html += "<span class='title'>하나고등학교 성고충사이버신고</span>";
+			html += "<span class='green'>성희롱, 성폭력 등 성 고충과 관련된 비밀스러운 고민을 상담신청 할 수 있습니다.</span>";
+			html += "<span>개인정보(학번,이름,전화번호 등) 관련 내용을 함께 작성해 주시면 원할한 상담진행에 도움이 됩니다.</span>";
+			
+			$("#layer_mailsend select[name=report_sel_mail_host]").attr("onchange","onChageMailHost('sexual')");
+			$("#layer_mailsend .btnArea .btn.main.normal").attr("onclick","sendReportMail('sexual')");
+		} else if ("cafeteria" == type) {
+			html += "<span class='title'>하나고등학교 영양 상담하기</span>";
+			html += "<span class='green'></span>";
+			
+			$("#layer_mailsend select[name=report_sel_mail_host]").attr("onchange","onChageMailHost('cafeteria')");
+			$("#layer_mailsend .btnArea .btn.main.normal").attr("onclick","sendReportMail('cafeteria')");
+		}
+		
+		$("#layer_mailsend .reportArea").addClass(type);
+		$("#layer_mailsend .topArea").html(html);
+		$("#layer_mailsend").show();
+	};
+	
+	function sendReportMail(type) {
+		var email_id = $(".reportArea." + type + " input[name=report_mail_id]").val();
+		var email_host = $(".reportArea." + type + " input[name=report_mail_host]").val();
+		
+		if (email_id == "" || email_host == "") {
+			alert("이메일을 확인해주세요.");
+			return false;
+		}
+		
+		var email = email_id + "@" + email_host;
+		console.log("email : " + email);
+		var regExp = /^[0-9a-zA-Z]([-_\.]?[0-9a-zA-Z])*@[0-9a-zA-Z]([-_\.]?[0-9a-zA-Z])*\.[a-zA-Z]{2,3}$/i;
+		if (!regExp.test(email)) {
+			alert("이메일을 확인해주세요.");
+			return false;
+		}
+		
+		if (type == "paper") {
+			if (!$("#check_agree").is(":checked")) {
+				alert("유의사항에 동의해주세요.");
+				return false;
+			}
+		}
+		
+		var title = $(".reportArea." + type + " input[name=report_mail_title").val();
+		title = removeTag(title);
+		if (title == "") {
+			alert("제목을 입력해주세요.");
+			return false;
+		}
+		var content = $(".reportArea." + type + " textarea[name=report_mail_content").val();
+		//content = removeTag(content);
+		if (content == "") {
+			alert("내용을 입력해주세요.");
+			return false;
+		}
+		
+		if (confirm("제출하시겠습니까?")) {	
+			$.ajax({
+				url: "/information/sendReportMail.ajax",
+				type: "POST",
+				data: {
+					type: type,
+					title : title,
+					email : email,
+					content : content.replace(/(?:\r\n|\r|\n)/g,"<br>")
+				},
+				dataType: "json",
+				success: function(data){
+					if (data.resultCode == "ok") {
+						if (type == "paper") {
+							$(".paperTxt").hide();
+							$(".paperWriteArea").hide();
+							$(".paperViewArea").show();
+						} else {
+							alert("접수되었습니다.");
+							layerClose();
+						}
+					} else {
+						alert("문제가 발생했습니다.");
+						return false;
+					}
+				}
+			});
+		}
+	};
+	
+	function onChageMailHost(type) {
+		var host = $(".reportArea." + type + " select[name=report_sel_mail_host] option:selected").val();		
+		$(".reportArea." + type + " input[name=report_mail_host]").val(host);
+	};
+	
+	function moveTotalSearch() {
+		var keyword = $(".searchWrap .inBox input[type=text]").val();
+		
+		if ($("#total_keyword").val() == "") {
+			alert("검색어를 입력해주세요.");
+			return false;
+		} else {
+			$("#total_search_form").submit();
+		}
+	};
+</script>
+
+<div id="header">
+	<div class="inner">
+		<h1>
+			<a href="/main.do">하나고등학교</a>
+		</h1>
+		<a href="" class="btnSOpen">검색영역 열기</a>
+		<form id="total_search_form" method="post" action="/search.do">
+			<div class="searchWrap">
+				<div class="inBox">
+					<input type="text" title="검색어 입력" placeholder="검색어를 입력하세요." id="total_keyword" name="total_keyword">
+					<a href="javascript:;" onclick="moveTotalSearch();" class="btnSearch">검색</a>
+				</div>			
+			</div>
+		</form>
+		<a href="" class="btnMenu">메뉴보기</a>
+		<!-- gnb -->
+		<div id="gnb">
+			<div class="inBox">
+				<h1>
+					<a href="/main.do">홈</a>
+				</h1>
+				<a href="http://eng.hana.hs.kr/main.do" target="_blank" class="btnLang">English</a>
+				<a href="" class="btnClose">메뉴닫기</a>
+				<ul class="ul_main">
+					<li><a href="/introduce/info.do">학교소개</a>
+						<div>
+							<ul>
+								<li><a href="/introduce/info.do">하나고소개</a>
+									<ul>
+										<li><a href="/introduce/info.do?tab=1">자율형사립고</a></li>
+										<li><a href="/introduce/info.do?tab=2">연혁</a></li>
+									</ul>
+								</li>
+								<li><a href="/introduce/foundation.do">이사장 인사말</a></li>
+								<li><a href="/introduce/greetings.do">학교장 인사말</a></li>
+								<li><a href="/introduce/vision.do">교육목표와 비전</a></li>
+								<li><a href="/introduce/present.do">학교현황</a>
+									<ul>
+										<li><a href="/introduce/present.do?tab=1">기본현황</a></li>
+										<li><a href="/introduce/present.do?tab=2">교직원현황</a></li>
+										<li><a href="/introduce/present.do?tab=3">학교상징</a></li>
+									</ul>
+								</li>
+								<li><a href="/introduce/promotion.do">학교홍보자료</a>
+									<ul>
+										<li><a href="/introduce/promotion.do?tab=1">홍보영상</a></li>
+										<li><a href="/introduce/promotion.do?tab=2">브로슈어</a></li>
+									</ul>
+								</li>
+								<li><a href="/introduce/facility.do">시설소개</a>
+									<ul>
+										<li><a href="/introduce/facility.do?tab=1">우수시설학교</a></li>
+										<li><a href="/introduce/facility.do?tab=2">건물배치도</a></li>
+										<li><a href="/introduce/facility.do?tab=3">하나아트센터</a></li>
+									</ul>
+								</li>
+								<li><a href="/introduce/directions.do">오시는길</a></li>
+								<li><a href="/introduce/coporation.do">학교법인</a></li>
+								<li><a href="/introduce/sponsorship.do">학교후원</a>
+									<ul>
+										<li><a href="/introduce/sponsorship.do?tab=1">후원안내</a></li>
+										<li><a href="/introduce/sponsorship.do?tab=2">기부자예우</a></li>
+										<li><a href="/introduce/sponsorship.do?tab=3">이름남기기</a></li>
+									</ul>
+								</li>
+							</ul>
+						</div>
+					</li>
+					<li><a href="/education/curriculum.do">교육정보</a>
+						<div>
+							<ul>
+								<li><a href="/education/curriculum.do">교육과정</a>
+									<ul>
+										<li><a href="/education/curriculum.do?tab=1">교육과정 특징</a></li>
+										<li><a href="/education/curriculum.do?tab=2">교육과정 상세</a></li>
+									</ul>
+								</li>
+								<li><a href="/education/IBEducation.do">IB교육</a>
+									<ul>
+										<li><a href="/education/IBEducation.do?tab=1">IB 프로그램</a></li>
+										<li><a href="/education/IBEducation.do?tab=2">IBDP 후보학교</a></li>
+									</ul>
+								</li>
+								<li><a href="/education/teacher.do">교사연구활동</a></li>
+								<li><a href="/education/physicalarts.do">체육예술</a></li>
+								<li><a href="/education/global.do">국제교류</a>
+									<ul>
+										<li><a href="/education/global.do?tab=1">국제학술심포지엄</a></li>
+										<li><a href="/education/global.do?tab=2">국제교류프로그램</a></li>
+									</ul>
+								</li>
+								<li><a href="/education/student.do">학생연구활동</a></li>
+								<li><a href="/education/lecture.do">강연프로그램</a></li>
+								<li><a href="/education/diagnosis.do">진로프로그램</a></li>
+							</ul>
+						</div>
+					</li>
+					<li><a href="/admission/freshmen.do">입학안내</a>
+						<div>
+							<ul>
+								<li><a href="/admission/freshmen.do">신입학 안내</a></li>
+								<li><a href="/admission/transfer.do">전편입 안내</a></li>
+								<li><a href="/admission/socialcare.do">사회배려자 지원</a></li>
+								<li><a href="/admission/conversion.do">신입학 내신환산</a></li>
+								<li><a href="/admission/faq.do">FAQ</a></li>
+								<li><a href="/admission/noticeList.do">입학공지</a></li>
+								<li><a href="/admission/guide.do">학교설명회</a>
+									<ul>
+										<li><a href="/admission/guide.do?tab=1">신청안내</a></li>
+										<li><a href="/admission/guide.do?tab=2">신청내역 조회</a></li>
+									</ul>
+								</li>
+							</ul>
+						</div>
+					</li>
+					<li><a href="/daily/routine.do">학교생활</a>
+						<div>
+							<ul>
+								<li><a href="/daily/routine.do">학교일과</a></li>
+								<li><a href="/daily/dormitory.do">생활관</a></li>
+								<li><a href="/daily/council.do">학생자치회</a></li>
+								<li><a href="/daily/activity.do">학생자율활동</a></li>
+								<li><a href="/daily/schedule.do">학사일정</a></li>
+								<li><a href="/daily/cafeteria.do">급식일정</a></li>								
+							</ul>
+						</div>
+					</li>
+					<li><a href="/board/bbsList.do?page=notice">학교소식</a>
+						<div>
+							<ul>
+								<li><a href="/board/bbsList.do">공지사항</a>
+									<ul>
+										<li><a href="/board/bbsList.do?page=notice">새소식</a></li>										
+										<li><a href="/board/bbsList.do?page=admission">입학공지</a></li>
+										<li><a href="/board/bbsList.do?page=recruit">채용공지</a></li>
+										<li><a href="/board/bbsList.do?page=graduate">졸업생공지</a></li>
+									</ul>
+								</li>								
+								<li><a href="/board/hananewsList.do">하나뉴스</a></li>
+								<li><a href="/board/gallery.do">포토갤러리</a></li>
+								<li><a href="/board/hananewspaper.do">하나신문</a></li>
+								<li><a href="/board/magazine.do">하나매거진</a></li>
+								<li><a href="/board/media.do">언론보도</a></li>
+								<li><a href="/board/honor.do">학교를 빛낸 얼굴</a></li>
+							</ul>							
+						</div>
+					</li>
+					<li><a href="/information/evaluation.do">정보공개</a>
+						<div>
+							<ul>
+								<li><a href="/information/evaluation.do">학교평가</a></li>
+								<li><a href="/information/committeeList.do">학교운영위원회</a></li>
+								<li><a href="/information/association.do">학부모 활동</a>
+									<ul>
+										<li><a href="/information/association.do?tab=1">학부모회</a></li>
+										<li><a href="/information/association.do?tab=2">학부모아카데미</a></li>
+									</ul></li>
+								<li><a href="/information/edutaxList.do">수익자부담교육비</a></li>
+								<li><a href="/information/financial.do">재정공개</a></li>
+								<li><a href="/information/contract.do">열린서울교육</a></li>
+								<li><a href="/daily/safetyList.do">안전위생</a></li>
+								<li><a href="/information/policyList.do">정책참여</a></li>
+								<li><a href="/information/paper.do">신문고</a></li>
+								<li><a href="/information/complaint.do">민원서비스</a></li>
+							</ul>
+						</div>
+					</li>
+				</ul>
+			</div>
+		</div>
+	</div>
+</div>
+
+<!-- 갤러리 레아이웃 -->
+<div class="layerFrame" id="layer_gallery">
+    <div class="layerArea gallery">
+        <div class="topArea">
+            <span class="title"></span>
+        </div>
+        <div class="btmArea gallerySwiper">
+            <div class="swiper-wrapper"></div>
+            
+            <!-- 네비게이션 버튼 -->
+            <div class="swiper-button-next"></div>
+            <div class="swiper-button-prev"></div>
+            <!-- 페이징 -->
+            <div class="swiper-pagination"></div>
+        </div>
+        <div class="btnArea">
+            <a href="javascript:closeLayerGallery();" class="btn confirm">확인</a>
+            <a href="javascript:layerClose()" class="btn normal">상세보기</a>
+        </div>
+    </div>
+</div>
+
+<!-- 성고충사이버신고 / 영양 상담하기 레이아웃 -->
+<div class="layerFrame" id="layer_mailsend">
+    <div class="layerArea">
+        <div class="topArea"></div>
+        <div class="btmArea">
+            <table class="reportArea">
+                <colgroup>
+                    <col style='width:20%;'>
+                    <col style='width:80%;'>
+                </colgroup>
+                <tr>
+                    <th>보내는 사람</th>
+                    <td>
+                        <div class="inputArea">
+                            <div class="input">
+                                <input type="text" name="report_mail_id" value="">
+                            </div>
+                            <div>@</div>
+                            <div class="input">
+                                <input type="text" name="report_mail_host" value="">
+                            </div>
+                            <div class="select">
+                                <select name="report_sel_mail_host">
+                                    <option value="" selected>직접입력</option>
+									<option value="naver.com">naver.com</option>
+									<option value="hanmail.net">hanmail.net</option>
+									<option value="hotmail.com">hotmail.com</option>
+									<option value="nate.com">nate.com</option>
+									<option value="yahoo.co.kr">yahoo.co.kr</option>
+									<option value="empas.com">empas.com</option>
+									<option value="dreamwiz.com">dreamwiz.com</option>
+									<option value="freechal.com">freechal.com</option>
+									<option value="lycos.co.kr">lycos.co.kr</option>
+									<option value="korea.com">korea.com</option>
+									<option value="gmail.com">gmail.com</option>
+									<option value="hanmir.com">hanmir.com</option>
+									<option value="paran.com">paran.com</option>
+                                </select>
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <th>제목</th>
+                    <td>
+                        <div>
+                            <input type="text" name="report_mail_title" value="">
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <th>내용</th>
+                    <td>
+                        <div>
+                            <textarea name="report_mail_content" cols="30" rows="10" style="resize: none;"></textarea>
+                        </div>
+                    </td>
+                </tr>
+            </table>
+        </div>
+        <div class="btnArea">
+            <a href="javascript:;" onclick="layerClose();" class="btn main cancel">취소</a>
+            <a href="javascript:;" onclick="sendReportMail('sexual');" class="btn main normal" >확인</a>
+        </div>
+    </div>
+</div>
+
+		
+		<form id="file_form" method="post" action="/filedownload.ajax">
+			<input type="hidden" id="down_filetype" name="down_filetype" value="" />
+			<input type="hidden" id="download_bbs_idx" name="bbs_idx" value="" />
+			<input type="hidden" id="download_bbs_code" name="bbs_code" value="" />
+			<input type="hidden" id="download_file_idx" name="file_idx" value="" />
+		</form>
+		
+
+
+
+
+
+
+
+<script type="text/javascript">
+	function movePage(pageNo){
+		$("#pageIndex").val(pageNo);
+		
+		$("#page_form").attr("action","/board/hananewsList.do");		
+		$("#page_form").submit();
+	};
+	
+	function searchPage() {
+		$("#search_type").val($("#sel_search_type option:selected").val());
+		$("#search_keyword").val($("#keyword").val());
+		
+		movePage(1);
+	};
+	
+	function moveDetail(idx){
+		$("#bbs_idx").val(idx);
+		
+		$("#page_form").attr("action","/board/hananewsDetail.do");
+		$("#page_form").submit();
+	};
+</script>
+
+<div id="subPage">
+	<form id="page_form" method="post">
+		<input type="hidden" id="pageIndex" name="pageIndex" value="76">
+		<input type="hidden" id="search_type" name="search_type" value="">
+		<input type="hidden" id="search_keyword" name="search_keyword" value="">
+		<input type="hidden" id="bbs_code" name="bbs_code" value="0704">
+		<input type="hidden" id="bbs_idx" name="bbs_idx" value="0">
+	</form>
+
+	<div id="notice" class="contentPage">
+		
+
+
+
+
+
+
+
+
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+		
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+	
+
+
+<div class="comNav clear">
+	<div class="homeLink">
+		<a href="/main.do" class="home">홈으로</a>
+	</div>
+	<div class="selectbox">
+		<select name="" id="">
+			
+				
+					<option value="/introduce/info.do" >학교소개</option>
+				
+			
+				
+					<option value="/education/curriculum.do" >교육정보</option>
+				
+			
+				
+					<option value="/admission/freshmen.do" >입학안내</option>
+				
+			
+				
+					<option value="/daily/routine.do" >학교생활</option>
+				
+			
+				
+					<option value="/board/bbsList.do" selected>학교소식</option>
+				
+			
+				
+					<option value="/information/evaluation.do" >정보공개</option>
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+		</select>
+	</div>
+	<div class="selectbox">
+		<select name="" id="">
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+					<option value="/board/bbsList.do" >공지사항</option>
+					
+					
+				
+			
+				
+					<option value="/board/media.do" >언론보도</option>
+					
+					
+				
+			
+				
+					<option value="/board/hananewsList.do" selected>하나뉴스</option>
+					
+					
+				
+			
+				
+					<option value="/board/gallery.do" >포토갤러리</option>
+					
+					
+				
+			
+				
+					<option value="/board/hananewspaper.do" >하나신문</option>
+					
+					
+				
+			
+				
+					<option value="/board/magazine.do" >하나매거진</option>
+					
+					
+				
+			
+				
+					<option value="/board/honor.do" >학교를 빛낸 얼굴</option>
+					
+					
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+				
+			
+		</select>
+	</div>
+</div>
+        <div class="subContent">
+            
+
+
+
+
+
+
+
+<div class="titleArea">
+	
+	
+	
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+			
+				
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+			
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+			
+			
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+		
+		
+		
+	
+	
+		
+		
+			<a href="/board/media.do" class="leftArrow"></a>
+		
+		
+	<h2>하나뉴스</h2>
+	
+		
+		
+			<a href="/board/gallery.do" class="rightArrow"></a>
+		
+	
+</div>
+			
+			<div class="scheduleArea">
+				<div class="searchArea">
+					<div class="selectBox">
+						<select id="sel_search_type">
+							<option value="title"
+								
+								selected>제목</option>
+							<option value="all"
+								>제목
+								+ 글내용</option>
+							<option value="content"
+								>글내용</option>
+						</select>
+					</div>
+					<div class="inputBox">
+						<input type="text" placeholder="검색할 내용을 입력해주세요." id="keyword" value="">
+						<button type="button" class="btn search" onclick="searchPage();"></button>
+					</div>
+				</div>
+			</div>
+
+			<div class="galleryArea">
+				<div class="rightTxt">
+					<span class="star">게시글 보존년한 :</span> <span><strong>반영구</strong></span>
+				</div>
+				<div class="galleryBoxList">
+					
+						
+							
+								<div class="box" onclick="moveDetail(5633);">
+									<div class="conBox imgSize">
+										
+											
+												<img src="/assets/images/noImg.jpg" alt="">
+											
+											
+										
+									</div>
+									<div class="boxTxt">
+										<span class="boxTitle">영국 명문 ‘이튼칼리지’ 교장  하나고 방문</span>
+										
+											
+											
+												<p></p>
+											
+										
+										<span class="date">2010.04.22</span>
+									</div>
+								</div>
+							
+								<div class="box" onclick="moveDetail(5632);">
+									<div class="conBox imgSize">
+										
+											
+												<img src="/assets/images/noImg.jpg" alt="">
+											
+											
+										
+									</div>
+									<div class="boxTxt">
+										<span class="boxTitle">제1회 하나고등학교 입학식</span>
+										
+											
+											
+												<p></p>
+											
+										
+										<span class="date">2010.04.22</span>
+									</div>
+								</div>
+							
+								<div class="box" onclick="moveDetail(5625);">
+									<div class="conBox imgSize">
+										
+											
+												<img src="/assets/images/noImg.jpg" alt="">
+											
+											
+										
+									</div>
+									<div class="boxTxt">
+										<span class="boxTitle">[인터뷰] 다양한 학생을 위한 다양한 프로그램의 학교 -김진성 교장선생님</span>
+										
+											
+											
+												<p></p>
+											
+										
+										<span class="date">2010.04.22</span>
+									</div>
+								</div>
+							
+								<div class="box" onclick="moveDetail(5623);">
+									<div class="conBox imgSize">
+										
+											
+												<img src="/assets/images/noImg.jpg" alt="">
+											
+											
+										
+									</div>
+									<div class="boxTxt">
+										<span class="boxTitle">하나고등학교, 공교육의 새 장을 열어</span>
+										
+											
+											
+												<p></p>
+											
+										
+										<span class="date">2010.04.22</span>
+									</div>
+								</div>
+							
+						
+						
+					
+				</div>
+			</div>
+			<div class="pagingArea">
+				<a href="#" class="txt first" onclick="movePage(1); return false;">처음페이지</a><a href="#" class="txt prev" onclick="movePage(70); return false;">이전 페이지</a><a href="#" class="pagenum" onclick="movePage(71); return false;">71</a><a href="#" class="pagenum" onclick="movePage(72); return false;">72</a><a href="#" class="pagenum" onclick="movePage(73); return false;">73</a><a href="#" class="pagenum" onclick="movePage(74); return false;">74</a><a href="#" class="pagenum" onclick="movePage(75); return false;">75</a><a href="#" class="on">76</a><a href="#" class="txt next" onclick="movePage(76); return false;">다음페이지</a><a href="#" class="txt last" onclick="movePage(76); return false;">마지막페이지</a>
+
+			</div>
+			<div class="blankBox">
+				<p>
+					<span class="indent">· 개인정보보호법 제59조 3호에 의해 <strong>타인의
+							개인정보 (주민번호, 휴대폰번호, 주소 등)</strong>를 유출한 자는 처벌될 수 있으며, 등록된 글에 대한 법적 책임은
+						글쓴이에게 있습니다. 또한 <strong>첨부된 파일에도 개인정보가 포함되지 않았는지 반드시 확인</strong>바랍니다.
+					</span> <span class="indent">· 공공질서나 미풍양속에 위배되는 내용과 타인의 저작권을 포함한
+						지적재산권 및 기타 권리를 침해하는 내용은 등록할 수 없으며, <strong>폰트, 이미지 등의 무단
+							이용 및 불법복제</strong> 시 발생하는 민・ 형사상의 책임은 글쓴이에게 있습니다.
+					</span>
+				</p>
+			</div>
+		</div>
+	</div>
+</div>
+		
+
+
+
+
+
+
+<script type="text/javascript">
+	$(document).ready(function() {
+		$.ajax({
+			url : "/footerBanner.ajax",
+			type : "POST",
+			dataType : "json",
+			data : {},
+			success : function(data) {
+				var html = "";
+				$(data.footerBanner).each(function(idx, item) {
+					html += "<div class='swiper-slide' onclick='window.open(\"" +item.link_url+ "\")'>";
+					html += "	<img src='https://www.hana.hs.kr/_images/main/" +item.img_path+ "'>";
+					html += "</div>";
+				});
+				
+				$(".copyRightArea .footerSlide .swiper-wrapper").html(html);
+				
+				var swiper = new Swiper('.footerSlide', {
+		            slidesPerView: 1,
+		            loop: true,
+		            autoplay: {
+		                delay: 7000,
+		                disableOnInteraction: false
+		            },
+		            navigation: {
+			            nextEl: '.swiper-button-next',
+			            prevEl: '.swiper-button-prev'
+		        	}
+		        });
+			}
+		});		
+	});
+</script>
+
+<div id="footer">
+	<div class="linkArea clear">
+		<div class="fl">
+			<a href="/privacy.do" class="privacy">개인정보처리방침</a> 
+			<a href="/agreement.do">서비스이용약관</a>
+			<a href="/copyright.do">저작권보호정책</a>
+			<a href="javascript:;" onclick="openMailsend('sexual');">성고충사이버신고</a>
+		</div>
+		<div class="fr">
+			<a href="https://www.schoolinfo.go.kr/index.jsp?GS_CD=S010005616" target="_blank" class="hanaImg">
+				<img src="../assets/images/notice_btn.png" alt="하나금융그룹">
+			</a>
+			>
+			<a href="https://www.hanafn.com/main/index.do" target="_blank" class="hanaImg">
+				<img src="../assets/images/hanabankLogo.png" alt="하나금융그룹">
+			</a>
+			<div class="familyLink">
+				<span>패밀리 사이트
+					<ul class="familyList">
+						<li><a href="http://www.hanabank.com/" target="_blank">하나은행</a></li>
+						<li><a href="http://www.hanaw.com" target="_blank">하나대투증권</a></li>
+						<li><a href="http://www.hanacapital.co.kr" target="_blank">하나캐피탈</a></li>
+						<li><a href="http://www.hanacard.co.kr" target="_blank">하나카드</a></li>
+						<li><a href="http://www.hanahsbclife.co.kr" target="_blank">하나생명</a></li>
+						<li><a href="http://www.hanains.com" target="_blank">하나아이엔에스</a></li>
+						<li><a href="http://www.hanaif.re.kr/front/index.jsp" target="_blank">하나금융경영연구소</a></li>
+						<li><a href="http://www.hanafn.com/pr/network/hanachina.jsp" target="_blank">하나은행(중국)유한공사</a></li>
+						<li><a href="http://www.hanafn.com/pr/network/ptbankhana.jsp" target="_blank">PT Bank-Hana</a></li>
+						<li><a href="http://www.hanacsr.com/" target="_blank">하나더하기</a></li>
+						<li><a href="http://www.hanafoundation.or.kr" target="_blank">하나금융공익재단</a></li>
+						<li><a href="http://www.hanacarecenter.or.kr" target="_blank">하나케어센터</a></li>
+						<li><a href="http://www.hanahope.or.kr" target="_blank">하나희망재단</a></li>
+						<li><a href="http://www.hanafn.com" target="_blank">하나금융그룹</a></li>
+					</ul>
+				</span>
+			</div>
+		</div>
+	</div>
+	<div class="copyRightArea">
+		<div class="mainFrame">
+			<div class="logoArea">
+				<img src="../assets/images/footer-logo.png" alt="푸터로고">
+			</div>
+			<div class="copyright">
+				<span>[03305] 서울시 은평구 연서로 535 (진관동)</span> <span>대표전화:
+					02-6913-1111</span> <span>교무센터 FAX : 02-6913-1785</span> <span>행정실
+					FAX : 02-6913-1787</span> <span class="last">Copyright 2012 &copy;
+					Hana Academy Seoul. All rights reserved.</span>
+			</div>
+			<div class="slideArea">
+				<div class="footerSlide">
+					<div class="swiper-wrapper"></div> 
+					<div class="swiper-button-next"></div>
+					<div class="swiper-button-prev"></div>
+				</div>
+			</div>
+		</div>
+	</div>
+</div>
+
+<div id="top">
+	<a href="#">상단으로</a>
+</div>
+	</body>
+
+</html>

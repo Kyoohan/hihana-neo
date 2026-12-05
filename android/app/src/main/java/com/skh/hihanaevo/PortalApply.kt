@@ -539,6 +539,8 @@ fun ClassroomApplyScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(top = toolbar.calculateTopPadding() + 4.dp, bottom = toolbar.calculateBottomPadding() + 24.dp),
         ) {
+            // 시험 기간엔 맨 위에 교과교실 사용 금지 기간 한 줄.
+            ExamApplyNotice(ApplyNoticeKind.CLASSROOM)
             // 선택 칩들은 사진 위에 바로 두지 않고 서리 카드 안에.
             OneUiFormCard {
                 SectionLabel("건물")

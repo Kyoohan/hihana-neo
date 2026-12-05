@@ -31,6 +31,9 @@ enum Route: Hashable {
     case midnight
     /// 상벌점 — 학교·생활관.
     case penalty
+    /// 하나뉴스 — 학교 홈페이지 소식 목록과 그 글.
+    case hanaNews
+    case hanaNewsPost(id: Int)
     case portalSearch
     /// 통합 검색 — 게시판·클래스룸·일정·알리미를 한 번에.
     case search
@@ -89,8 +92,17 @@ final class AppModel {
     var neisDays: [String: [Meal: NeisMealInfo]] = [:]
     var isLoadingMeals = false
 
+    // MARK: 시험
+    /// 개별 공지에서 받은 내 시험(날짜·교시·고사실·과목) — nil 이면 아직 한 번도 못 받음.
+    var examSeats: [ExamSeat]?
+    /// 고사장 글을 보려면 본인확인번호가 필요한 상태 — 홈 시험 카드에 단추가 뜹니다.
+    var examNeedsPin = false
+    var examSeatsLoading = false
+
     // MARK: 학사일정
     var schedule: [HanaScheduleEntry] = []
+    /// 관리자 귀가·귀교 보정(HomeStayRemote)이 바뀔 때 올라가는 번호 — context() 가 읽어 홈·타임라인이 다시 계산됩니다(2026-12-05).
+    var homeStayFixRevision = 0
     var scheduleLoading = false
     var scheduleError: String?
 
@@ -142,6 +154,8 @@ final class AppModel {
             alims = Sample.alims
             // `-noOuting`: 외출 없는 날의 화면을 보려고(외출은 드물어서 신청·내역 등에서 외출 카드가 빠진 모습을 확인).
             outings = CommandLine.arguments.contains("-noOuting") ? [] : Sample.outings(today)
+            // `-demoExam`: 오늘·내일이 시험 날인 모습(지어낸 과목·고사실) — 홈 시험 카드·시험 날 일과 확인용.
+            if CommandLine.arguments.contains("-demoExam") { examSeats = Sample.examSeats(today) }
             alimUnread = alims.filter { !$0.read }.count
             ClassroomStore.shared.installSample()
         } else {
@@ -153,6 +167,7 @@ final class AppModel {
             alimUnread = alims.filter { !$0.read }.count
             for d in -1...13 { let day = today.adding(days: d); if let m = MealCache.load(day) { mealDays[day.iso] = m } }
             midnight = MidnightSchedule.load()
+            examSeats = JSONCache.read([ExamSeat].self, ExamPlan.cacheName)?.value
         }
         reloadPlaces()
     }
@@ -162,10 +177,87 @@ final class AppModel {
     var holidays: [LocalDate: String] { HomeStaySchedule.holidays(schedule) }
 
     func context() -> Schedule.Context {
+        _ = homeStayFixRevision
         let places = self.places
         return Schedule.Context(week: week, holidays: holidays, placeFor: { date, slot in
             places[date.iso]?[slot] ?? slot.defaultPlace
-        }, midnight: midnight, homeStay: HomeStaySchedule.compute(schedule, grade: prefs.studentGrade), outings: outingSpans())
+        }, midnight: midnight, homeStay: HomeStaySchedule.compute(schedule, grade: prefs.studentGrade), outings: outingSpans(), exams: examPlan)
+    }
+
+    /// 시험 날 판정 재료 — 하드코딩 시험 기간(내 학년)과 받아 둔 내 시험.
+    var examPlan: ExamPlan { ExamPlan(grade: prefs.studentGrade, seats: examSeats) }
+
+    /// 그 날이 시험 날이면 그날 시험(교시 → 과목·고사실). 휴일 판정은 학사일정의 빨간날까지.
+    func examDay(_ date: LocalDate) -> ExamDayInfo? {
+        examPlan.day(date, isRestDay: Schedule.Context(week: nil, holidays: holidays).isRestDay(date))
+    }
+
+    /// 홈 시험 카드 — 데일리 브리핑 자리에.
+    struct ExamCard: Equatable {
+        let day: ExamDayInfo
+        /// 내일 시험을 미리 보여 주는지.
+        let tomorrow: Bool
+        /// 있으면 줄 대신 이 한 줄 — "오늘 시험 끝"·"오늘은 내 시험이 없습니다"·"기말고사가 종료되었습니다. 수고하셨습니다.".
+        var doneText: String? = nil
+        /// 카드 날짜 뒤에 남은 내 시험 날 — 접으면 카드 날짜만, 펼치면 이것까지(2026-12-05 요청).
+        var later: [ExamDayInfo] = []
+        /// 이번 시험 기간에 남은 내 시험이 없음 — 기간 마지막 날 밤까지 수고 인사.
+        var finished = false
+
+        /// "기말고사가 종료되었습니다. 수고하셨습니다." — 이름 끝 받침으로 이/가(시험 → 시험이). 2026-12-05 요청 문구.
+        static func finishedText(_ name: String) -> String {
+            let batchim = name.unicodeScalars.last.map { (0xAC00...0xD7A3).contains($0.value) && ($0.value - 0xAC00) % 28 != 0 } ?? false
+            return "\(name)\(batchim ? "이" : "가") 종료되었습니다. 수고하셨습니다."
+        }
+
+        /// 펼친 목록을 찾는 범위 — 시험 기간(5일)과 사이 주말을 넉넉히.
+        static let lookaheadDays = 14
+
+        /// 안드로이드 ExamSchedule.card 와 같은 규칙. 시험 날: 마지막 시험이 끝나기 전까지 '오늘 시험', 끝나면 내일도 내 시험이면
+        /// '내일 시험', 뒤에 남은 시험이 있으면 "오늘 시험 끝", 없으면 그 기간 마지막 날 밤까지 "○○가 종료되었습니다. 수고하셨습니다.".
+        /// 시험 전날은 18시부터 '내일 시험'. 그 밖엔 nil(브리핑).
+        static func make(today: LocalDate, minutes: Int, dayOf: (LocalDate) -> ExamDayInfo?) -> ExamCard? {
+            // 그날 내가 치를 시험이 있는지 — 개별 공지를 받았는데 그날 내 시험이 없으면 없는 날.
+            func mine(_ d: ExamDayInfo?) -> ExamDayInfo? {
+                guard let d, !d.known || !d.seats.isEmpty else { return nil }
+                return d
+            }
+            func later(than date: LocalDate) -> [ExamDayInfo] {
+                (1...lookaheadDays).compactMap { mine(dayOf(date.adding(days: $0))) }
+            }
+            let tomorrow = today.adding(days: 1)
+            if let d = dayOf(today) {
+                if let end = d.lastExamEnd, minutes < end { return ExamCard(day: d, tomorrow: false, later: later(than: today)) }
+                if let next = mine(dayOf(tomorrow)) { return ExamCard(day: next, tomorrow: true, later: later(than: tomorrow)) }
+                let rest = later(than: today)
+                if rest.isEmpty {
+                    let name = SemesterCalendar.exams.first { $0.contains(today) }?.name ?? "시험"
+                    return ExamCard(day: d, tomorrow: false, doneText: finishedText(name), finished: true)
+                }
+                let done = d.known && d.seats.isEmpty ? "오늘은 내 시험이 없습니다" : "오늘 시험 끝"
+                return ExamCard(day: d, tomorrow: false, doneText: done, later: rest)
+            }
+            if minutes >= 18 * 60, let next = mine(dayOf(tomorrow)) {
+                return ExamCard(day: next, tomorrow: true, later: later(than: tomorrow))
+            }
+            return nil
+        }
+    }
+
+    func examCard(now: Date) -> ExamCard? {
+        ExamCard.make(today: today, minutes: now.minutesOfDay) { examDay($0) }
+    }
+
+    /// 시험 날 아침 알림 — AI 브리핑 대신 기기에서 "1교시 과목(고사실) · 3교시 …"(서버를 부르지 않음). 시험 날이 아니면 nil.
+    func examMorningText(_ day: LocalDate) -> (title: String, body: String)? {
+        guard let d = examDay(day) else { return nil }
+        if d.known {
+            let items = d.seats.keys.sorted().compactMap { p in d.seats[p].map { s in "\(p)교시 \(s.subject)" + (s.room.map { "(\($0))" } ?? "") } }
+            if items.isEmpty { return ("오늘 시험", "오늘은 내 시험이 없습니다 · 14시까지 전날 1타임 자리에서 자습") }
+            return ("오늘 시험", items.joined(separator: " · "))
+        }
+        let items = ExamDayTimes.periods.keys.sorted().compactMap { p in ExamDayTimes.periods[p].map { "\(p)교시 \(ExamDayTimes.clock($0.start))" } }
+        return ("오늘 시험", items.joined(separator: " · ") + " · 고사장은 개별 공지에서 확인하세요")
     }
 
     func blocks(for date: LocalDate) -> [Block] { Schedule.blocks(for: date, context: context()) }
@@ -204,6 +296,7 @@ final class AppModel {
     func start() async {
         startTicking()
         if isDemo { return }
+        async let fixes: Void = refreshHomeStayFixes()
         // 급식은 공개 엔드포인트 — 로그인 없이.
         await loadMealDay(today, force: false)
         await loadMealDay(today.adding(days: 1), force: false)
@@ -215,12 +308,14 @@ final class AppModel {
             async let a: Void = loadAlim(force: false)
             async let c: Void = loadClassroom(force: false)
             async let o: Void = loadOutings()
-            _ = await (s, b, a, c, o)
+            async let x: Void = loadExamSeats(force: false)
+            _ = await (s, b, a, c, o, x)
             if homeBoardPosts.isEmpty && !boardForcedOnce { boardForcedOnce = true; await loadHomeBoard(force: true) }
             if boardAgenda.needsRebuild { await rebuildBoardAgenda() }
         } else {
             await loadClassroom(force: false)
         }
+        await fixes
         await ensureBrief()
         publishSurfaces()
     }
@@ -252,10 +347,20 @@ final class AppModel {
         }
     }
 
+    /// 관리자 귀가·귀교 보정을 받아(5분에 한 번까지) 바뀌었으면 화면·위젯을 다시 — 로그인과 상관없는 학교 전체 값이라 계정 없이도.
+    func refreshHomeStayFixes() async {
+        guard !isDemo else { return }
+        if await HomeStayRemote.refresh() {
+            homeStayFixRevision += 1
+            publishSurfaces()
+        }
+    }
+
     /// 앱으로 돌아올 때 — 포털에서 장소를 바꾼 뒤 돌아오면 새로 받습니다.
     func resumed() async {
         now = Clock.now
         today = LocalDate.today(now: now)
+        await refreshHomeStayFixes()
         guard !isDemo, hasCredentials else { return }
         await loadMealDay(today, force: true)
         await loadMealDay(today.adding(days: 1), force: false)
@@ -265,6 +370,7 @@ final class AppModel {
         // 홈·타임라인의 게시판 글과 학사일정도 — 캐시 수명(게시판 10분·학사일정 하루)이 지났을 때만 서버에 묻습니다.
         await loadHomeBoard(force: false)
         await loadSchedule(force: false)
+        await loadExamSeats(force: false)
         // 다시 펼칠 때도 오늘 브리핑을 맞춥니다(2026-12-02 점검) — 예전엔 처음 켤 때·당겨서 새로 고칠 때·설정을 바꿀 때만 만들어, 앱을 띄워 둔 채
         // 날이 바뀌면 아침 알림이 그날 브리핑 없이 걸렸습니다. AI 는 ensure 규칙대로(재료가 같으면 안 부르고, 바뀌어도 20분에 한 번).
         await ensureBrief()
@@ -277,6 +383,7 @@ final class AppModel {
     func refreshStale() async {
         guard !isDemo, hasCredentials, !isRefreshingAll else { return }
         lastStaleCheck = Date()
+        await refreshHomeStayFixes()
         await loadHomeBoard(force: false)
         await loadSchedule(force: false)
         await loadClassroom(force: false)
@@ -358,6 +465,8 @@ final class AppModel {
             await syncFromHana()
             await loadAlim(force: true)
             await loadHomeBoard(force: true)
+            // 당겨서 새로 고칠 땐 하루 한 번 제한 없이 — 시험 카드가 뜨는 기간(시험 21일 전 ~ 끝)이거나 오늘·내일이 시험 날일 때만.
+            if SemesterCalendar.inSeatFetchWindow(today, grade: prefs.studentGrade) || examCard(now: now) != nil { await loadExamSeats(force: true) }
         }
         await loadClassroom(force: true)
         await loadOutings()
@@ -381,6 +490,37 @@ final class AppModel {
             guard o.state != 8 && o.state != 32, let s = o.actualOut ?? o.plannedOut, let e = o.actualBack ?? o.plannedBack, e > s else { return nil }
             return OutingSpan(start: s, end: e, reason: o.reason, pending: o.state == 2)
         }
+    }
+
+    // MARK: 시험 — 개별 공지의 내 고사장
+
+    /// 내 고사장·과목 — 앱을 열 때(복귀 포함) 하루 한 번, 시험 시작 21일 전부터 끝날 때까지만 저절로. [force] 면(당겨서 새로 고침·
+    /// 본인확인 뒤) 언제나. 본인확인이 필요하면 examNeedsPin 만 켜고 번호는 묻지 않습니다(카드의 단추로).
+    func loadExamSeats(force: Bool) async {
+        guard !isDemo, hasCredentials, !examSeatsLoading else { return }
+        let dayKey = "exam_seats.auto_day"
+        if !force {
+            guard SemesterCalendar.inSeatFetchWindow(today, grade: prefs.studentGrade) else { return }
+            if SharedContainer.defaults.string(forKey: dayKey) == today.iso { return }
+        }
+        examSeatsLoading = true
+        defer { examSeatsLoading = false }
+        do {
+            let fresh = try await ExamSeatsAPI.fetch(today: today)
+            examNeedsPin = false
+            SharedContainer.defaults.set(today.iso, forKey: dayKey)
+            // 빈 목록이 앞으로의 시험이 든 목록을 덮지 않게 — 세션 문제로 잠깐 비어 와도 고사장이 사라지지 않게.
+            if fresh.isEmpty, let old = examSeats, old.contains(where: { $0.date >= today }) { return }
+            if fresh != examSeats {
+                examSeats = fresh
+                JSONCache.write(fresh, ExamPlan.cacheName)
+                publishSurfaces()
+            }
+        } catch is ExamSeatsAPI.PinRequired {
+            examNeedsPin = true
+            // 저절로 받는 건 하루 한 번 — 번호가 필요하다는 걸 알았으면 앱을 열 때마다 다시 묻지 않습니다.
+            SharedContainer.defaults.set(today.iso, forKey: dayKey)
+        } catch {}
     }
 
     // MARK: 학사일정
@@ -614,6 +754,8 @@ final class AppModel {
     func ensureBrief() async {
         // 샘플 화면에선 요약 서버를 부르지 않습니다(무료 사용량).
         if isDemo { brief.aiEnabled = false }
+        // 시험 날엔 홈의 브리핑 자리를 시험 카드가 쓰므로 AI 브리핑을 만들지 않습니다(무료 사용량).
+        if examDay(today) != nil { return }
         // 새로 설치한 뒤엔 시간표·학사일정을 다 받기 전에 만들면 '이번 주 일정 없음'으로 굳어 버립니다 —
         // 계정을 연결하고 시간표와 학사일정을 받은 뒤에야 오늘 브리핑을 만듭니다(연동이 끝나면 afterLink 가 다시 부릅니다).
         guard let input = briefInput(for: today) else { return }
@@ -689,7 +831,11 @@ final class AppModel {
         alimUnread = 0
         // 외출·외박도 — 남아 있으면 로그아웃(다른 계정으로 바꾸기) 뒤에도 이전 계정의 외출이 타임라인·위젯·실시간 활동에 떴습니다.
         outings = []
-        for name in ["timetable_latest", "places", "academic_schedule_4w", "academic_exams", "academic_alim"] { JSONCache.remove(name) }
+        // 개별 공지에서 받은 내 고사장도 — 다른 계정으로 바꾸면 이전 학생의 시험이 일과·위젯에 남지 않게.
+        examSeats = nil
+        examNeedsPin = false
+        SharedContainer.defaults.removeObject(forKey: "exam_seats.auto_day")
+        for name in ["timetable_latest", "places", "academic_schedule_4w", "academic_exams", "academic_alim", ExamPlan.cacheName] { JSONCache.remove(name) }
         for c in BoardCategory.allCases { JSONCache.remove("academic_board_\(c.bmtIdx)") }
         reloadPlaces()
         publishSurfaces()

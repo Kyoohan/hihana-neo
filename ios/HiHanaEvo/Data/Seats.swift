@@ -5,7 +5,7 @@ import Foundation
  * - 좌석 목록: POST study-room-req-list.json {stIdxFull, subListYn=N} → hYn/hMsg(휴관), studyRoomOpenVo(격자 크기), list[좌석]
  * - 신청: POST study-room-req.json {clrIdx, srtIdx, stIdxFull} · 취소: POST /main/studyroom/study-cancel.json {sreIdx}
  * - 기기 등록: POST /main/member/updateDiviceInfo.json {usegubun} — 포털은 마지막으로 등록한 기기에서만 신청을 받습니다.
- * 다른 학생의 이름·학번은 받아도 지우고 성별만 씁니다(공개 빌드와 같게).
+ * 남의 자리에는 포털 페이지처럼 성별만 씁니다(빌드마다 덧붙는 칸 이름표가 있으면 그 글자).
  */
 
 struct LibrarySlot: Hashable, Identifiable { let id: String; let label: String }
@@ -68,8 +68,11 @@ enum HanaLibraryAPI {
     }
 
     /// 타임 목록 — 신청 페이지를 JSON 으로 부르면 timeList 를 줍니다. stIdxFull 은 `stg_idx_st_idx`.
+    /// 기본 타임은 신청 페이지를 아예 못 읽었을 때(또는 timeList 가 없을 때)만 씁니다. 포털이 timeList 를 빈 목록으로 주면(시험 기간에
+    /// 타임을 닫는 등) 그대로 빈 목록 — 예전엔 이때도 기본 타임(평일1타임 1_9 등)을 띄워, 포털이 열지 않은 타임으로 신청할 수 있었습니다.
     static func slots(_ service: SeatService) async -> [LibrarySlot] {
-        guard let list = await applyPageJSON(service)?.array("timeList"), !list.isEmpty else { return fallbackSlots }
+        guard let list = await applyPageJSON(service)?.array("timeList") else { return fallbackSlots }
+        if list.isEmpty { return [] }
         var seen = Set<String>()
         let slots: [LibrarySlot] = list.compactMap { o in
             guard let g = o.int("stg_idx"), let i = o.int("st_idx"), g >= 0, i >= 0 else { return nil }

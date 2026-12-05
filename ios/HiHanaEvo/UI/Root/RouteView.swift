@@ -8,7 +8,7 @@ struct RouteView: View {
     var body: some View {
         switch route {
         case .allPanel:
-            AllPanelView()
+            AllGridView()
         case .meal(let date):
             MealRoute(date: date)
         case .mealAt(let date, let meal):
@@ -96,6 +96,12 @@ struct RouteView: View {
             MidnightView()
         case .penalty:
             PenaltyView()
+        case .hanaNews:
+            HanaNewsView()
+        case .hanaNewsPost(let id):
+            HanaNewsPostView(id: id)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { OpenInBrowserButton(url: HanaNewsAPI.detailURL(id).absoluteString) } }
         case .classroom, .classroomSearch:
             ClassroomView()
         case .classroomPost(let id):
@@ -129,6 +135,7 @@ struct RouteView: View {
         case .classroomStatus: "교실별 현황"
         case .midnight: "심야면학"
         case .penalty: "상벌점"
+        case .hanaNews, .hanaNewsPost: "하나뉴스"
         case .portalSearch: "하이하나 검색"
         case .search: "통합 검색"
         case .classroomSearch: "클래스룸 검색"

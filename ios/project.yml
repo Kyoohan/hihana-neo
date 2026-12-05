@@ -10,7 +10,11 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "16.0"
+    MARKETING_VERSION: "16.1"
+    # 앱 ID 의 바탕 — 위젯은 여기에 .widgets, App Group 은 group.<이 값>. 빌드할 때 다른 값으로 바꾸면 따로 설치되는 앱이
+    # 됩니다(SideStore 가 서로를 업데이트로 덮어 깔지 않게, 2026-12-02).
+    HH_BUNDLE_BASE: com.skh.hihanaevo
+    HH_DISPLAY_NAME: HiHana Evo
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
@@ -24,7 +28,7 @@ targets:
       - path: HiHanaEvo
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.skh.hihanaevo
+        PRODUCT_BUNDLE_IDENTIFIER: $(HH_BUNDLE_BASE)
         INFOPLIST_FILE: HiHanaEvo/Resources/Info.plist
         # 팀 없이도 시뮬레이터 빌드에 서명 — 서명이 없으면 키체인 쓰기가 거절돼 로그인이 저장되지 않습니다.
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
@@ -55,7 +59,7 @@ targets:
       - path: HiHanaEvo/DesignSystem/Theme.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.skh.hihanaevo.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(HH_BUNDLE_BASE).widgets
         INFOPLIST_FILE: Widgets/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements

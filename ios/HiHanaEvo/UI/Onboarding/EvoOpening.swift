@@ -687,7 +687,7 @@ private func unitSegment(_ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float) -> 
     return CGAffineTransform(a: dx, b: dy, c: -dy, d: dx, tx: CGFloat(x0), ty: CGFloat(y0))
 }
 
-/// 램프 (0,0)→(1,0) 의 알파 0→1 을 축 p0→p1 위에서 a0→a1 로 선형 변하게 놓는 변환.
+/// 램프 (0,0)→(1,0) 의 불투명도 0→1 을 축 p0→p1 위에서 a0→a1 로 선형 변하게 놓는 변환.
 private func ramp(_ p0x: Float, _ p0y: Float, _ p1x: Float, _ p1y: Float, _ a0: Float, _ a1: Float) -> CGAffineTransform {
     var da = a1 - a0
     if abs(da) < 1e-3 { da = da >= 0 ? 1e-3 : -1e-3 }

@@ -51,6 +51,15 @@ enum Sample {
         ]
     }
 
+    /// 시험 날 확인용(`-demoExam`) — 지어낸 과목·고사실. 오늘 1·3교시, 내일 2교시.
+    static func examSeats(_ today: LocalDate) -> [ExamSeat] {
+        [
+            ExamSeat(date: today, period: 1, room: "B201", subject: "수학Ⅰ"),
+            ExamSeat(date: today, period: 3, room: "B201", subject: "통합사회"),
+            ExamSeat(date: today.adding(days: 1), period: 2, room: "C105", subject: "물리학Ⅰ"),
+        ]
+    }
+
     /// 지금 걸쳐 있는 외출 하나(승인, 한 시간 전 ~ 세 시간 뒤) — 타임라인·홈 확인용.
     static func outings(_ today: LocalDate) -> [OutingRow] {
         let h = Clock.now.minutesOfDay / 60

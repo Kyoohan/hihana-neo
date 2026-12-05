@@ -110,8 +110,10 @@ enum WidgetBridge {
         }
         d.outings = m.outingSpans()
         let places = PlaceStore.all()
+        // 개별 공지의 내 시험(위젯이 공유 캐시에서 직접 읽음)도 — 고사장을 새로 받으면 위젯의 시험 날 일과가 바로 바뀌게.
+        let examStamp = m.examSeats.map { list in list.map { "\($0.date.iso)\($0.period)\($0.room ?? "")\($0.subject)" }.joined(separator: ",").stableHash }
         let stamp = [places[today.iso]?.description, places[today.adding(days: 1).iso]?.description, m.week.map { "\($0.lessons.count)-\($0.periodTimes?.count ?? 0)" },
-                     m.midnight.description].compactMap { $0 }.joined(separator: "|")
+                     m.midnight.description, examStamp].compactMap { $0 }.joined(separator: "|")
         let stampKey = "widget.stamp"
         guard d != WidgetData.load() || SharedContainer.defaults.string(forKey: stampKey) != stamp else { return }
         JSONCache.write(d, WidgetData.name)
@@ -200,6 +202,8 @@ enum BackgroundWork {
         // 사용 중지 버전 정책을 포털 조회보다 먼저(2026-12-02) — 관리자가 막은 직후 깨어난 때에도 이번 조회부터 멈추게.
         // 공지와 같은 15분 간격·x-install 없음. 막혔으면 아래 조회는 PortalClient 가 보내기 전에 멈추고 받아 둔 자료가 그대로 남습니다.
         await VersionPolicy.refresh()
+        // 관리자 귀가·귀교 보정(2026-12-05) — 받아 두면 다음에 위젯 자료를 쓸 때 반영됩니다.
+        _ = await HomeStayRemote.refresh()
         await refreshPortal()
         await notice
     }
@@ -264,6 +268,16 @@ enum BackgroundWork {
             let day = today.adding(days: i)
             let at = MorningBriefNotifier.time(for: day)
             guard at > Date() else { continue }
+            let comps = Seoul.calendar.dateComponents([.year, .month, .day, .hour, .minute], from: at)
+            // 시험 날은 AI 브리핑 대신 기기에서 오늘 시험(교시·과목·고사실) — 서버를 부르지 않습니다(2026-12-05).
+            if let exam = model?.examMorningText(day) {
+                let content = UNMutableNotificationContent()
+                content.title = exam.title
+                content.body = exam.body
+                content.subtitle = "데일리 브리핑"
+                center.add(UNNotificationRequest(identifier: "brief-\(i)", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+                continue
+            }
             let made = MorningBrief.shared.current.flatMap { $0.date == day ? $0 : nil }
             // 재료를 아는지 — nil 이면 아직 시간표·학사일정을 못 받은 것(모름).
             let input = model?.briefInput(for: day, extras: extras)
@@ -273,7 +287,6 @@ enum BackgroundWork {
             content.title = brief?.headline ?? "데일리 브리핑"
             content.body = brief?.body ?? "오늘 일정과 이번 주에 챙길 것을 확인하세요"
             content.subtitle = "데일리 브리핑"
-            let comps = Seoul.calendar.dateComponents([.year, .month, .day, .hour, .minute], from: at)
             center.add(UNNotificationRequest(identifier: "brief-\(i)", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
         }
     }
@@ -292,7 +305,7 @@ enum MorningBriefNotifier {
     static func notifyIfMorning() async {
         guard MorningBrief.shared.notifyEnabled else { return }
         let today = LocalDate.today()
-        if Date() < time(for: today), let model = AppModel.current, let input = model.briefInput(for: today) {
+        if Date() < time(for: today), let model = AppModel.current, model.examDay(today) == nil, let input = model.briefInput(for: today) {
             await MorningBrief.shared.ensure(today: today, input: input)
         }
         BackgroundWork.scheduleMorningBrief()
@@ -534,7 +547,7 @@ enum LiveActivityController {
     /// 예약 시작을 지금 쓸 수 있는지(iOS 26+, 실시간 일정 켜짐) — 시험 단추를 보일지에 씁니다.
     static var canTestScheduledStart: Bool { canSchedule && LiveSchedule.shared.enabled && ActivityAuthorizationInfo().areActivitiesEnabled }
 
-    /// (시험용) [seconds] 뒤에 오늘 일과로 현황이 저절로 뜨게 예약합니다 — 알파 설정의 시험 단추와 개발용 실행 인자(-liveSchedIn)가 씁니다.
+    /// (시험용) [seconds] 뒤에 오늘 일과로 현황이 저절로 뜨게 예약합니다 — 설정에 덧붙는 시험 단추와 개발용 실행 인자(-liveSchedIn)가 씁니다.
     /// 그때까지는 지금 현황을 내려 두므로, 앱을 끄고 기다리면 예약분이 뜨는 순간을 그대로 볼 수 있습니다.
     static func scheduleTestStart(after seconds: TimeInterval, model: AppModel) {
         UserDefaults.standard.set(Date().addingTimeInterval(seconds).timeIntervalSince1970, forKey: testStartKey)

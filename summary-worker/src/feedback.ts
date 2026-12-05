@@ -1,5 +1,5 @@
 /**
- * 의견 보내기 (2026-12-02) — 앱의 'HiHana Evo 정보 › 의견 보내기'가 보낸 글을 받아 두고, '하이하나 관리자' 앱이 읽습니다.
+ * 의견 보내기 (2026-12-02) — 앱의 'HiHana Evo 정보 › 의견 보내기'가 보낸 글을 받아 두고, 관리 도구가 읽습니다.
  *
  *   POST   /feedback          { message, contact?, platform, version, build?, device?, os?, info?, log? } → { ok }
  *                             x-app: hihana-neo. 사용자가 '기기 정보와 앱 기록 함께 보내기'를 끄면 info·log 없이 옵니다.

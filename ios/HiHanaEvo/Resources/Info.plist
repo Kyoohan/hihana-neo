@@ -9,7 +9,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ko</string>
 	<key>CFBundleDisplayName</key>
-	<string>HiHana Evo</string>
+	<string>$(HH_DISPLAY_NAME)</string>
+	<key>HHAppGroup</key>
+	<string>group.$(HH_BUNDLE_BASE)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

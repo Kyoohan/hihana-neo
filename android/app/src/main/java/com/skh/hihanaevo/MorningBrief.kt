@@ -241,6 +241,9 @@ object MorningBrief {
         val app = context.applicationContext
         val today = PlanStore.today()
         val old = withContext(Dispatchers.IO) { load(app) }?.takeIf { it.date == today }
+        // 시험 날엔 홈의 브리핑 자리를 '오늘 시험' 카드가 쓰고 아침 알림도 시험 시간표라 AI 를 부르지 않습니다(무료 사용량).
+        runCatching { ExamSchedule.ensureInstalled(app) }
+        if (Timetable.examDay(today) != null) return@withLock old
         val input = try {
             withContext(Dispatchers.IO) { input(app, today) }
         } catch (e: CancellationException) {
@@ -391,28 +394,40 @@ object MorningBrief {
         val p = prefs(app)
         if (p.getString(KEY_NOTIFIED, null) == today.toString()) return
         if (!briefMorning(LocalDateTime.now(PlanStore.seoulZone))) return
+        // 시험 날 — AI 브리핑 대신 기기에 있는 내 시험으로 "오늘 시험: 1교시 과목(고사실) · …"(서버 호출 없음).
+        runCatching { ExamSchedule.ensureInstalled(app) }
+        Timetable.examDay(today)?.let { day ->
+            val (title, text, long) = ExamSchedule.morningText(day)
+            post(app, today, title, text, long)
+            return
+        }
         val brief = ensure(app) ?: return
         if (brief.highlights.isEmpty() && Timetable.blocks(today) { null }.none { it.kind is BlockKind.LessonKind }) return
+        val long = buildString {
+            append(brief.body)
+            brief.highlights.forEach { h -> append("\n• ").append(relativeDay(today, h.date)).append(" ").append(h.title) }
+        }
+        post(app, today, brief.headline, brief.body, long)
+    }
+
+    /** 아침 알림 한 장을 보내고 오늘 보냈다고 적어 둡니다. 알림을 막아 두었으면 아무것도 하지 않습니다. */
+    private fun post(app: Context, today: LocalDate, title: String, text: String, long: String) {
         ensureChannel(app)
         val manager = app.getSystemService(NotificationManager::class.java) ?: return
         if (!manager.areNotificationsEnabled()) return
         val intent = Intent(app, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP }
         val pending = PendingIntent.getActivity(app, NOTIFICATION_ID, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val long = buildString {
-            append(brief.body)
-            brief.highlights.forEach { h -> append("\n• ").append(relativeDay(today, h.date)).append(" ").append(h.title) }
-        }
         val notification = NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_hihana)
-            .setContentTitle(brief.headline)
-            .setContentText(brief.body)
+            .setContentTitle(title)
+            .setContentText(text)
             .setSubText("데일리 브리핑")
-            .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(brief.headline).bigText(long))
+            .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(title).bigText(long))
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
         manager.notify(NOTIFICATION_ID, notification)
-        p.edit().putString(KEY_NOTIFIED, today.toString()).apply()
+        prefs(app).edit().putString(KEY_NOTIFIED, today.toString()).apply()
     }
 }
 

@@ -60,7 +60,7 @@ import java.time.LocalDate
  *   상태 GET /main/login/step-up/status.json?purpose=PENALTY_VIEW → {valid}
  *   확인 POST /main/login/auth/verifyPin {memPinNum, newEnv=false, authPurpose=PENALTY_VIEW} → {result:true} | {retMsg}
  *   확인 없이 목록을 부르면 401 (X-Step-Up-Required). 확인은 로그인 세션에 붙어, 다시 로그인하면 또 묻습니다.
- *   번호는 앱에 저장하지 않습니다 — 포털이 일부러 한 번 더 잠근 정보라, 은행 앱처럼 필요할 때마다 묻습니다.
+ *   맞은 번호는 (2026-12-05 사용자 요청으로) 비밀번호와 같은 암호화 저장소에 두고 한 번 대신 넣습니다 — [PortalPin].
  * 누계는 포털 화면과 같은 방식: 학년별로 묶어 발생일 순으로 더하고(상점·지도 차감 +, 벌점 −), 맨 위 학년의 최종값이 지금 누계.
  */
 
@@ -124,18 +124,11 @@ object PenaltyApi {
     }
 
     /** 본인확인번호 확인 — 맞으면 null, 틀리면 포털 문구. */
-    suspend fun verifyPin(context: Context, pin: String): String? = withContext(Dispatchers.IO) {
-        val raw = HanaPortalClient.get().authenticatedRaw(
-            context, "/main/login/auth/verifyPin",
-            listOf("memPinNum" to pin, "newEnv" to "false", "authPurpose" to PURPOSE),
-            method = "POST", referer = "$BASE/main/login/step-up.do",
-        )
-        val json = runCatching { JSONObject(raw.body) }.getOrNull() ?: return@withContext "본인확인 중 오류가 발생했습니다"
-        val ok = json.optBoolean("result", false) || json.optString("result") == "true"
-        if (ok) null else (json.optString("retMsg").takeIf { it.isNotBlank() && it != "null" }
-            ?: json.optString("message").takeIf { it.isNotBlank() && it != "null" }
-            ?: "본인확인번호가 일치하지 않습니다")
-    }
+    suspend fun verifyPin(context: Context, pin: String): String? =
+        verifyPortalPin(context, pin, purpose = PURPOSE, referer = "$BASE/main/login/step-up.do")
+
+    /** 기억한 본인확인번호로 한 번 — [PortalPin.autoVerify]. */
+    suspend fun autoVerify(context: Context): Boolean = PortalPin.autoVerify(context, PURPOSE, "$BASE/main/login/step-up.do")
 
     suspend fun fetch(context: Context, board: PenaltyBoard): PenaltyRecord = withContext(Dispatchers.IO) {
         val client = HanaPortalClient.get()
@@ -217,9 +210,112 @@ object PenaltyApi {
         if (!has(key) || isNull(key)) null else optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
 }
 
+/**
+ * 포털 본인확인번호(6자리) 확인 — POST /main/login/auth/verifyPin {memPinNum, newEnv=false[, authPurpose]}.
+ * 상벌점은 authPurpose=PENALTY_VIEW, 개별 공지(시험 고사장)는 포털 화면처럼 authPurpose 없이 보냅니다.
+ * 맞으면 null, 틀리면 포털 문구. 맞은 번호는 [PortalPin] 이 기억해 다음부터 자동으로 넣습니다.
+ */
+internal suspend fun verifyPortalPin(context: Context, pin: String, purpose: String?, referer: String): String? {
+    val result = checkPortalPin(context, pin, purpose, referer)
+    if (result == null) PortalPin.remember(context, pin)
+    return result?.second
+}
+
+/** 확인 결과 — 맞으면 null, 아니면 (포털이 번호를 틀렸다고 했는지, 문구). 응답이 이상하면 틀린 것으로 치지 않습니다. */
+private suspend fun checkPortalPin(context: Context, pin: String, purpose: String?, referer: String): Pair<Boolean, String>? = withContext(Dispatchers.IO) {
+    val params = buildList {
+        add("memPinNum" to pin)
+        add("newEnv" to "false")
+        if (purpose != null) add("authPurpose" to purpose)
+    }
+    val raw = HanaPortalClient.get().authenticatedRaw(context, "/main/login/auth/verifyPin", params, method = "POST", referer = referer)
+    val json = runCatching { JSONObject(raw.body) }.getOrNull() ?: return@withContext false to "본인확인 중 오류가 발생했습니다"
+    if (!json.has("result")) return@withContext false to "본인확인 중 오류가 발생했습니다"
+    val ok = json.optBoolean("result", false) || json.optString("result") == "true"
+    if (ok) null else true to (json.optString("retMsg").takeIf { it.isNotBlank() && it != "null" }
+        ?: json.optString("message").takeIf { it.isNotBlank() && it != "null" }
+        ?: "본인확인번호가 일치하지 않습니다")
+}
+
+/**
+ * 본인확인번호 자동 입력 (2026-12-05) — 손으로 넣어 맞은 번호를 하이하나 아이디·비밀번호와 같은 암호화 저장소([HanaCredentialStore])에
+ * 두고, 포털이 다시 물을 때 한 번만 대신 넣습니다.
+ * - 틀렸다는 답이 오면 그 자리에서 번호를 지웁니다 — 같은 틀린 번호로 다시 보내지 않습니다(틀린 번호가 쌓이면 포털이 막을 수 있음).
+ * - 같은 용도로는 10분에 한 번만 시도합니다 — 네트워크 오류 등으로 실패해도 곧바로 되풀이하지 않고, 그때는 번호 입력 칸을 보여 줍니다.
+ */
+internal object PortalPin {
+    private const val GAP_MS = 10 * 60 * 1000L
+    private val lastTry = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun remember(context: Context, pin: String) = HanaCredentialStore.setMemPin(context, pin)
+
+    /** 기억한 번호로 한 번 확인 — 됐으면 true. 번호가 없거나, 10분 안에 이미 해 봤거나, 실패하면 false. */
+    suspend fun autoVerify(context: Context, purpose: String?, referer: String): Boolean {
+        val pin = HanaCredentialStore.memPin(context) ?: return false
+        val key = purpose ?: "notice"
+        val now = System.currentTimeMillis()
+        val prev = lastTry[key]
+        if (prev != null && now - prev < GAP_MS) return false
+        lastTry[key] = now
+        val result = try {
+            checkPortalPin(context, pin, purpose, referer)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return false
+        }
+        if (result == null) return true
+        if (result.first) HanaCredentialStore.setMemPin(context, null)
+        return false
+    }
+}
+
 // MARK: - 화면
 
 private val DemeritRed = Color(0xFFE5484D)
+
+/**
+ * 본인확인번호 6자리 입력 — 상벌점 화면과 시험 고사장 불러오기([ExamPinDialog])가 함께 씁니다. [onSubmit] 버튼은 [showButton] 일 때만
+ * (다이얼로그는 아래 버튼 줄을 씁니다). 숫자 말고는 받지 않고 6자리에서 멈춥니다.
+ */
+@Composable
+internal fun PortalPinForm(
+    description: String,
+    pin: String,
+    onPinChange: (String) -> Unit,
+    error: String?,
+    verifying: Boolean,
+    onSubmit: () -> Unit,
+    showTitle: Boolean = true,
+    showButton: Boolean = true,
+) {
+    if (showTitle) {
+        Text("본인확인번호", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+    }
+    Text(description, style = MaterialTheme.typography.bodySmall, color = onPageVariantColor())
+    Spacer(Modifier.height(12.dp))
+    OneUiTextField(
+        value = pin,
+        onValueChange = { v -> onPinChange(v.filter { it.isDigit() }.take(6)) },
+        label = "숫자 6자리",
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+    )
+    error?.let {
+        Spacer(Modifier.height(6.dp))
+        Text(it, style = MaterialTheme.typography.bodySmall, color = DemeritRed)
+    }
+    if (showButton) {
+        Spacer(Modifier.height(12.dp))
+        OneUiButton(
+            text = if (verifying) "확인 중" else "확인",
+            onClick = onSubmit,
+            enabled = pin.length == 6 && !verifying,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
 
 @Composable
 fun PenaltyScreen(onDismiss: () -> Unit, onOpenPortal: (PenaltyBoard) -> Unit, embedded: Boolean = false) {
@@ -239,7 +335,8 @@ fun PenaltyScreen(onDismiss: () -> Unit, onOpenPortal: (PenaltyBoard) -> Unit, e
         loading = true
         error = null
         try {
-            if (!PenaltyApi.pinVerified(context)) {
+            // 본인확인이 풀려 있으면 기억한 번호로 한 번만 대신 넣어 봅니다(안 되면 입력 칸).
+            if (!PenaltyApi.pinVerified(context) && !PenaltyApi.autoVerify(context)) {
                 needPin = true
                 return
             }
@@ -301,31 +398,13 @@ fun PenaltyScreen(onDismiss: () -> Unit, onOpenPortal: (PenaltyBoard) -> Unit, e
             if (needPin) {
                 item(key = "pin") {
                     OneUiCard(Modifier.padding(horizontal = OneUi.PagePadding).fillMaxWidth()) {
-                        Text("본인확인번호", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "포털이 상벌점을 보여 주기 전에 본인확인번호 6자리를 한 번 더 묻습니다. 번호는 포털 확인에만 쓰고 앱에 저장하지 않습니다.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = onPageVariantColor(),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        OneUiTextField(
-                            value = pin,
-                            onValueChange = { v -> pin = v.filter { it.isDigit() }.take(6); pinError = null },
-                            label = "숫자 6자리",
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        )
-                        pinError?.let {
-                            Spacer(Modifier.height(6.dp))
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = DemeritRed)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        OneUiButton(
-                            text = if (verifying) "확인 중" else "확인",
-                            onClick = { submitPin() },
-                            enabled = pin.length == 6 && !verifying,
-                            modifier = Modifier.fillMaxWidth(),
+                        PortalPinForm(
+                            description = "포털이 상벌점을 보여 주기 전에 본인확인번호 6자리를 한 번 더 묻습니다. 맞은 번호는 비밀번호처럼 이 기기에 암호화해 두고, 다음부터 자동으로 넣습니다.",
+                            pin = pin,
+                            onPinChange = { pin = it; pinError = null },
+                            error = pinError,
+                            verifying = verifying,
+                            onSubmit = { submitPin() },
                         )
                     }
                 }

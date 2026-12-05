@@ -84,7 +84,7 @@ object VersionPolicy {
         OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
     }
 
-    /** 이 앱의 숫자 버전 — "15.5-dev" 도 15.5 로 봅니다(서버 설명과 같게). */
+    /** 이 앱의 숫자 버전 — "15.5-dev" 처럼 꼬리가 붙어도 15.5 로 봅니다(서버 설명과 같게). */
     private val installedVersion: String get() = BuildConfig.VERSION_NAME.substringBefore('-').trim()
 
     /** 앱 시작(HiHanaEvoApplication) — 워커·위젯처럼 화면 없이 도는 요청도 컨텍스트 없이 판단할 수 있게 저장값을 미리 읽습니다. */

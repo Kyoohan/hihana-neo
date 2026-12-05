@@ -289,7 +289,7 @@ object LiveActivity {
             // 삼성 Now Bar 가 막대 오른쪽 끝을 잘라 그렸습니다).
             val style = if (barStyle(context) == BarStyle.NOW) {
                 // '지금 일정만'(15.1 까지의 모양) — 지금 일정의 지난 만큼은 흰색, 남은 만큼은 회색, 두 조각. 반투명 색은 One UI 가
-                // 알파를 무시해 같은 색으로 그려서 불투명 회색을 씁니다.
+                // 불투명도 값을 무시해 같은 색으로 그려서 불투명 회색을 씁니다.
                 val done = (elapsed * 1000L / total).toInt().coerceIn(1, 999)
                 Notification.ProgressStyle()
                     .setProgress(done)

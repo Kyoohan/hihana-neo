@@ -34,18 +34,45 @@ data class LibrarySeat(
     val sreIdx: Int?,
     val mine: Boolean,
     val holiday: Boolean,
-    /** 신청한 학생 이름·학번 (sre_mem_name / sre_std_num) — 포털 응답에 그대로 들어 있습니다. 빈 자리면 null. */
-    val memberName: String? = null,
-    val studentNumber: String? = null,
-    /** 성별 (mem_sex M/F → 남/여) — 포털 페이지는 남의 자리에 이름 대신 이것만 보여줍니다. */
+    /** 성별 (mem_sex M/F → 남/여) — 포털 페이지는 남의 자리에 이것만 보여줍니다. */
     val gender: String? = null,
     /** 지정석(sre_assign_yn=Y) — 취소할 수 없습니다. */
     val assigned: Boolean = false,
     /** 서버가 "이미 예약된 좌석"이라 했지만 좌석표로 아직 확인하지 않은 자리 — 다시 누를 수 있습니다. */
     val pending: Boolean = false,
+    /** 칸에 덧붙일 이름표 — 빌드마다 덧붙는 기능([SeatTags])만 채우고, 기본 빌드에서는 늘 null 입니다. */
+    val tag: SeatTag? = null,
 ) {
     val isSeat: Boolean get() = type == "1"
     val available: Boolean get() = isSeat && usable && sreIdx == null && !holiday
+}
+
+/**
+ * 좌석 칸 이름표 — [text] 는 칸 둘째 줄에 성별 대신 쓰는 글자(내 자리는 없으면 "나"), [corner] 는 칸 오른쪽 위 구석의
+ * 작은 글자. 덧붙는 기능이 자기 정보를 더 실어 보낼 수 있게 인터페이스로 둡니다.
+ */
+interface SeatTag {
+    val text: String?
+    val corner: String?
+}
+
+/** 좌석 칸 이름표를 붙이는 쪽 — 빌드마다 덧붙는 기능이 구현합니다. */
+interface SeatTagSource {
+    /** 좌석표 응답의 칸 JSON([rows], [seats] 와 같은 순서)을 보고 이름표를 붙인 칸들을 돌려줍니다. IO 스레드에서 부릅니다. */
+    fun attach(context: Context, rows: List<JSONObject>, seats: List<LibrarySeat>): List<LibrarySeat>
+}
+
+/**
+ * 좌석 칸 이름표의 연결 지점 — 이 빌드에 덧붙는 구현이 들어 있으면 이름으로 찾아 쓰고, 없으면(기본 빌드) 아무것도 하지
+ * 않습니다. 기본 빌드의 칸에는 포털 페이지와 같게 성별만 보입니다.
+ */
+object SeatTags {
+    /** 구현은 Kotlin object 라 정적 필드 INSTANCE 로 꺼냅니다. */
+    private const val SOURCE_CLASS = "com.skh.hihanaevo.SeatTagSourceImpl"
+
+    val source: SeatTagSource? by lazy {
+        runCatching { Class.forName(SOURCE_CLASS).getField("INSTANCE").get(null) as SeatTagSource }.getOrNull()
+    }
 }
 
 /** 구역 하나의 배치도 — 격자 한 장(gridX × gridY)에 놓인 칸들. */
@@ -120,9 +147,15 @@ object HanaLibraryApi {
             .getOrNull() ?: return@withContext fallbackSlots
         val json = runCatching { JSONObject(body) }.getOrNull()
         val list = json?.optJSONArray("timeList")
-        if (list == null || list.length() == 0) {
+        if (list == null) {
             Log.d(TAG, "timeList not found; sample=${body.take(300).replace('\n', ' ')}")
             return@withContext fallbackSlots
+        }
+        // 포털이 타임 목록을 보냈는데 비어 있으면(시험 기간에 타임을 닫는 등) 그대로 빈 목록 — 예전엔 이때도 기본 타임(평일1·2타임)을
+        // 지어내 보여 줘 포털이 열지 않은 타임으로 신청할 수 있었습니다. 기본값은 응답을 아예 못 읽었을 때만(2026-12-05).
+        if (list.length() == 0) {
+            Log.d(TAG, "timeList empty")
+            return@withContext emptyList()
         }
         (0 until list.length()).mapNotNull { i ->
             val row = list.optJSONObject(i) ?: return@mapNotNull null
@@ -152,7 +185,6 @@ object HanaLibraryApi {
         write: Boolean = false,
     ): JSONObject {
         var last: Exception? = null
-        val paramText = params.joinToString("&") { "${it.first}=${it.second}" }
         for (path in paths) {
             // 예약 오픈 직후 과부하 때 포털이 빈 본문(HTTP 200)을 자주 돌려줍니다 — 같은 경로를 짧게 몇 번 더 두드립니다.
             var attempt = 0
@@ -160,13 +192,10 @@ object HanaLibraryApi {
             // DNS·연결 실패는 요청이 서버에 닿기 전이라 다시 보내도 안전합니다 — 짧게 두 번까지.
             var networkRetries = 0
             while (attempt < 5) {
-                val started = System.currentTimeMillis()
                 try {
                     val raw = HanaPortalClient.get().authenticatedRaw(
                         context, path, params, method = "POST", referer = referer, readTimeoutMs = readTimeoutMs,
-                        onRelogin = { },
                     )
-                    val elapsed = System.currentTimeMillis() - started
                     val json = runCatching { JSONObject(raw.body) }.getOrNull()
                     if (json != null) return json
                     if (raw.body.isBlank()) {
@@ -232,8 +261,8 @@ object HanaLibraryApi {
         }
         val open = json.optJSONObject("studyRoomOpenVo")
         val list = json.optJSONArray("list")
-        val seatsRaw = (0 until (list?.length() ?: 0)).mapNotNull { i ->
-            val row = list?.optJSONObject(i) ?: return@mapNotNull null
+        val cells = (0 until (list?.length() ?: 0)).mapNotNull { i -> list?.optJSONObject(i) }
+        val seatsRaw = cells.map { row ->
             LibrarySeat(
                 cont = row.optString("srt_cont"),
                 // 포털 좌표는 1부터 시작합니다.
@@ -248,14 +277,15 @@ object HanaLibraryApi {
                 sreIdx = row.optInt("sre_idx", 0).takeIf { it > 0 },
                 mine = row.optString("myYn") == "Y",
                 holiday = row.optString("holidayYn") == "Y",
-                memberName = row.optString("sre_mem_name").takeIf { it.isNotBlank() && it != "null" },
-                studentNumber = row.optString("sre_std_num").takeIf { it.isNotBlank() && it != "null" },
                 gender = when (row.optString("mem_sex")) { "M" -> "남"; "F" -> "여"; else -> null },
                 assigned = row.optString("sre_assign_yn").uppercase() == "Y",
             )
         }
-        // 공개 빌드는 면학실·도서관 모두 포털이 기본으로 주는 성별만 보여 주고, 이름·학번을 기기에 모으지 않습니다.
-        val seats = seatsRaw.map { it.copy(memberName = null, studentNumber = null) }
+        // 칸 이름표는 이 빌드에 덧붙는 기능이 있을 때만 — 기본 빌드는 연결 지점이 비어 있어 포털이 기본으로 주는 성별만
+        // 보여 줍니다. 이름표를 붙이다 실패해도 좌석표는 그대로 씁니다.
+        val seats = SeatTags.source
+            ?.let { source -> runCatching { source.attach(context, cells, seatsRaw) }.getOrNull()?.takeIf { it.size == seatsRaw.size } }
+            ?: seatsRaw
         // 배치도는 세로로 긴 한 장입니다 (10 × 66 정도, 사이에 없는 행도 있음). 층은 통로 칸의 바닥색으로 갈립니다
         // (2F #efefef, 1F #d9d9d9). 행마다 바닥색을 구해 같은 색끼리 한 구역으로 묶고, 없는 행이 이어지는 큰 틈은
         // 한 줄 빈 행으로 줄입니다. 구역 이름은 표지 글자("2F입구")에서 층을 읽습니다.

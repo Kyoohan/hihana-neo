@@ -339,7 +339,8 @@ struct BoardPostView: View {
 
 struct IdentifiedURL: Identifiable { let url: URL; var id: String { url.absoluteString } }
 
-private struct PostHeader: View {
+/// 글 화면 머리 — 굵은 제목과 그 아래 작은 회색 한 줄(게시글·하나뉴스 글).
+struct PostHeader: View {
     let title: String
     let meta: String?
     @Environment(\.palette) private var palette

@@ -35,6 +35,9 @@ struct ClassroomApplyView: View {
     var body: some View {
         let today = model.today
         Form {
+            if let examNotice = ExamApplyNotice.text(.classroom, today: today, grade: Prefs.shared.studentGrade) {
+                Section { ExamNoticeLine(text: examNotice).materialRow() }
+            }
             Section {
                 if buildings.isEmpty && error == nil { ProgressView().materialRow() }
                 else {
@@ -343,6 +346,21 @@ struct OutingApplyView: View {
 extension View {
     @ViewBuilder func applySubtitle(_ text: String?) -> some View {
         if #available(iOS 26.0, *), let text { navigationSubtitle(text) } else { self }
+    }
+}
+
+// MARK: - 시험 기간 안내
+
+/// 신청 화면 맨 위의 시험 기간 안내 한 줄 — 주황 기호와 작은 글씨(연수 자료의 규칙).
+struct ExamNoticeLine: View {
+    let text: String
+    var body: some View {
+        Label {
+            Text(text).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "pencil.and.list.clipboard").foregroundStyle(Color(argb: 0xFFF08A3C))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

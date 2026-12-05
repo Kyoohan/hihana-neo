@@ -212,10 +212,12 @@ internal fun ApplyHistorySection(
         }
     }
     val outing = remember(OutingSchedule.revision) { Timetable.outingList().filter { it.end.isAfter(java.time.LocalDateTime.now(PlanStore.seoulZone)) }.minByOrNull { it.start } }
-    val slots = if (Timetable.isRestDay(today)) PlanSlot.slots(today) else listOf(PlanSlot.weekday0) + PlanSlot.slots(today)
+    // 시험 날엔 0타임이 없고 1타임이 오후(14:10)부터 — 홈 일정([Timetable.examDay])과 같게.
+    val examToday = Timetable.examDay(today) != null
+    val slots = if (Timetable.isRestDay(today) || examToday) PlanSlot.slots(today) else listOf(PlanSlot.weekday0) + PlanSlot.slots(today)
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TodayStudyCard(slots, places)
+        TodayStudyCard(slots, places, examToday)
         if (outing != null) OutingStatusCard(outing)
 
         ApplySectionTitle("신청")
@@ -298,7 +300,7 @@ private fun ApplySectionTitle(text: String) {
 
 /** 오늘 면학 — 타임마다 시작 시각, 장소, 자리·교실. 자리가 없는 타임은 점선 칸(홈 일정과 같은 '위치 미설정'). */
 @Composable
-private fun TodayStudyCard(slots: List<PlanSlot>, places: Map<PlanSlot, StudyPlace?>) {
+private fun TodayStudyCard(slots: List<PlanSlot>, places: Map<PlanSlot, StudyPlace?>, examDay: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     OneUiCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.Bottom) {
@@ -326,7 +328,9 @@ private fun TodayStudyCard(slots: List<PlanSlot>, places: Map<PlanSlot, StudyPla
                         else Modifier.border(1.dp, scheme.onSurface.copy(alpha = 0.18f), shape))
                         .padding(horizontal = 10.dp, vertical = 9.dp),
                 ) {
-                    Text("${slot.title} ${slot.timeText.substringBefore(" ")}", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1)
+                    val start = if (examDay && slot == PlanSlot.weekday1) Timetable.ExamSessions.study1A.start.let { "%02d:%02d".format(it / 60, it % 60) }
+                    else slot.timeText.substringBefore(" ")
+                    Text("${slot.title} $start", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1)
                     Spacer(Modifier.height(3.dp))
                     Text(place?.name ?: "위치 미설정", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                         color = color?.let { if (scheme.isDark) lerp(it, Color.White, 0.45f) else lerp(it, Color.Black, 0.25f) } ?: scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

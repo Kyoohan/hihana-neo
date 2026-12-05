@@ -77,6 +77,8 @@ enum Schedule {
         var homeStay: [LocalDate: HomeStay] = [:]
         /// 외출·외박 — 그동안의 일과는 빼고 외출 블록으로.
         var outings: [OutingSpan] = []
+        /// 시험 기간(하드코딩)과 개별 공지의 내 시험 — 있으면 시험 날은 시간표 대신 시험 일과로. nil 이면 시험 날을 따지지 않습니다.
+        var exams: ExamPlan? = nil
 
         /// 휴일 일과인지 — 토·일요일이거나 학사일정의 빨간날.
         func isRestDay(_ date: LocalDate) -> Bool { date.weekday >= 6 || holidays[date] != nil }
@@ -176,6 +178,9 @@ enum Schedule {
     }
 
     private static func baseBlocks(for date: LocalDate, context: Context) -> [Block] {
+        // 시험 날은 시간표·0타임·평소 면학 블록을 통째로 시험 일과로 바꿉니다 — 홈·타임라인·실시간 활동·위젯이 모두 여기를 거칩니다.
+        // 심야면학 이어 붙이기·귀가·외출은 그 뒤 단계에서 평소대로.
+        if let day = context.exams?.day(date, isRestDay: context.isRestDay(date)) { return examDayBlocks(date, day, context: context) }
         func at(_ minutes: Int) -> Date { date.at(minutes: minutes) }
         func studyBlock(_ slot: PlanSlot) -> Block {
             let s = Sessions.session(for: slot)
@@ -271,6 +276,69 @@ enum Schedule {
             result.append(studyBlock(.weekday2))
             result.append(Block(kind: .blank, start: at(Sessions.weekday2.end), end: at(24 * 60)))
         }
+        return result
+    }
+
+    /// 시험 날 하루 — 출처: 2학기 중간고사 학생 연수 자료(기말고사도 같다고 가정).
+    /// 08:20–13:50 네 교시(교시마다 10분 전 입실), 내 시험이 있는 교시는 과목·고사실, 없는 교시는 자습(전날 1타임 면학 자리 —
+    /// 연수 자료: 08~14시는 전일 면학 1타임 신청 좌석). 오후는 면학 1타임 A·B·C(그날 1타임 위치)와 2타임(그날 2타임 위치).
+    private static func examDayBlocks(_ date: LocalDate, _ day: ExamDayInfo, context: Context) -> [Block] {
+        func at(_ m: Int) -> Date { date.at(minutes: m) }
+        func gap(_ g: Gap, _ from: Int, _ to: Int) -> Block { Block(kind: .gap(g), start: at(from), end: at(to)) }
+        let yesterday = date.adding(days: -1)
+        let morningPlace = context.placeFor(yesterday, context.isRestDay(yesterday) ? .weekend1 : .weekday1)
+        let place1 = context.placeFor(date, .weekday1)
+        var place2 = context.placeFor(date, .weekday2)
+        // 시험 기간엔 도서관 2타임을 쓸 수 없습니다 — 제목(도서관)은 그대로 두고 자리 옆에 안내를 붙입니다.
+        if case .library(let seat)? = place2 { place2 = .library(seat: "\(seat) · 시험 기간 도서관 2타임 사용 불가") }
+
+        let periods: [(ExamPeriod, start: Int, end: Int)] = ExamDayTimes.periods.keys.sorted().map { p in
+            let t = ExamDayTimes.periods[p]!
+            let kind: ExamPeriod.Kind
+            if let seat = day.seats[p] { kind = .exam(subject: seat.subject, room: seat.room) }
+            else if day.known { kind = .selfStudy(morningPlace) }
+            else { kind = .unknown }
+            return (ExamPeriod(period: p, kind: kind, checkIn: t.start - ExamDayTimes.checkInBefore), t.start, t.end)
+        }
+        func caption(_ e: ExamPeriod) -> String {
+            e.isSelfStudy ? "\(e.period)교시까지" : "\(e.period)교시까지 · \(ExamDayTimes.clock(e.checkIn)) 입실"
+        }
+
+        var result: [Block] = []
+        // 자정~기상은 빈 화면, 그 뒤 아침시간 → 등교 및 조회 → 쉬는 시간(평일과 같은 흐름).
+        let first = periods[0]
+        let next1 = NextUp.exam(first.0)
+        if wakeTime > 0 { result.append(Block(kind: .blank, start: at(0), end: at(wakeTime))) }
+        result.append(gap(Gap(label: "아침시간", fallbackTitle: "아침시간", caption: caption(first.0), next: next1, accent: .breakfast), wakeTime, breakfast.end))
+        result.append(gap(Gap(label: "등교 및 조회", fallbackTitle: "등교 및 조회", caption: caption(first.0), next: next1, accent: .lesson), breakfast.end, morningAssemblyEnd))
+        result.append(gap(Gap(label: "쉬는 시간", fallbackTitle: "쉬는 시간", caption: caption(first.0), next: next1, accent: .breakTime), morningAssemblyEnd, first.start))
+        var cursor = first.start
+        for (e, start, end) in periods {
+            if start > cursor {
+                let isLunch = cursor == ExamDayTimes.lunch.start && start == ExamDayTimes.lunch.end
+                result.append(gap(Gap(label: isLunch ? "점심시간" : "쉬는 시간", fallbackTitle: isLunch ? "점심시간" : "쉬는 시간", caption: caption(e),
+                                      next: .exam(e), accent: isLunch ? .lunch : .breakTime), cursor, start))
+            }
+            result.append(Block(kind: .exam(e), start: at(start), end: at(end)))
+            cursor = end
+        }
+
+        func study(_ s: StudySession, _ place: StudyPlace?) -> Block { Block(kind: .study(s, place), start: at(s.start), end: at(s.end)) }
+        let a = ExamDayTimes.study1A, b = ExamDayTimes.study1B, c = ExamDayTimes.study1C, two = ExamDayTimes.study2
+        if a.start > cursor {
+            result.append(gap(Gap(label: "쉬는 시간", fallbackTitle: "쉬는 시간", caption: "1타임까지", next: .study(a, place1), accent: .breakTime), cursor, a.start))
+        }
+        result.append(study(a, place1))
+        result.append(gap(Gap(label: "휴식", fallbackTitle: "휴식", caption: "1타임B까지", next: .study(b, place1), accent: .breakTime), a.end, b.start))
+        result.append(study(b, place1))
+        result.append(gap(Gap(label: "저녁시간", fallbackTitle: "저녁시간", caption: "1타임C까지", next: .study(c, place1), accent: .dinner), b.end, ExamDayTimes.dinner.end))
+        if c.start > ExamDayTimes.dinner.end {
+            result.append(gap(Gap(label: "쉬는 시간", fallbackTitle: "쉬는 시간", caption: "1타임C까지", next: .study(c, place1), accent: .breakTime), ExamDayTimes.dinner.end, c.start))
+        }
+        result.append(study(c, place1))
+        result.append(gap(Gap(label: "간식시간", fallbackTitle: "간식시간", caption: "2타임까지", next: .study(two, place2), accent: .snack), c.end, two.start))
+        result.append(study(two, place2))
+        result.append(Block(kind: .blank, start: at(two.end), end: at(24 * 60)))
         return result
     }
 

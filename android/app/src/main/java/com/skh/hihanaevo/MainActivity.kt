@@ -668,12 +668,12 @@ private fun HiHanaEvoAppContent(
     // 게시글은 포털 웹 대신 앱 화면(제목·AI 요약·본문·첨부)으로 엽니다 — url 과, 불러오는 동안 먼저 보일 제목.
     var boardPost by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var seatService by remember { mutableStateOf<SeatService?>(null) }
-    // 모든 기능 바로 가기로 연 신청 화면(교과교실·외출외박)·외출 내역·심야면학 — 신청·내역 안에서 여는 것과 같은 화면.
+    // 신청·내역 밖(타임라인 블록·알림 등)에서 바로 연 신청 화면(교과교실·외출외박)·외출 내역·심야면학 — 신청·내역 안에서 여는 것과 같은 화면.
     var quickApply by remember { mutableStateOf<ApplyService?>(null) }
     var quickHistory by remember { mutableStateOf<ApplyService?>(null) }
-    var showingQuickClassroomStatus by remember { mutableStateOf(false) }
     var showingMidnight by remember { mutableStateOf(false) }
     var showingPenalty by remember { mutableStateOf(false) }
+    var showingHanaNews by remember { mutableStateOf(false) }
     // 타임라인의 면학 블록에서 열 때 처음 고를 타임 번호(면학 N타임) — 좌석·교과교실·심야면학 화면.
     var seatSession by remember { mutableStateOf<Int?>(null) }
     var classroomApplySession by remember { mutableStateOf<Int?>(null) }
@@ -714,6 +714,8 @@ private fun HiHanaEvoAppContent(
         val grade = PlanStore.studentGrade(context)
         // 귀가 기간도 캐시된 학사일정과 지금 학년으로 다시 계산합니다(학년을 바꿨을 때 등).
         HomeStaySchedule.refresh(context)
+        // 시험 날도 — 학사 달력의 시험 기간과 받아 둔 내 시험으로 그날 일과를 시험 일과로(전날 1타임 자리가 자습 자리).
+        runCatching { ExamSchedule.refresh(context) }
         // 외출·외박도 — 그동안의 일과 대신 외출 블록이 홈·위젯에.
         OutingSchedule.refresh(context)
         weekday1Supervisor = weekday1SupervisionTeachers(
@@ -1058,6 +1060,8 @@ private fun HiHanaEvoAppContent(
         // 알리미는 로그인 계정이 있고 권한이 있을 때만 조용히 확인합니다.
         if (HanaCredentialStore.hasCredentials(context)) {
             runCatching { loadAlim(false) }
+            // 시험 기간(시험 3주 전~끝날)엔 하루 한 번 개별 공지에서 내 고사장·과목을 받습니다(조회만).
+            runCatching { ExamSchedule.refreshIfDue(context) }
         }
     }
 
@@ -1130,7 +1134,7 @@ private fun HiHanaEvoAppContent(
 
     /**
      * (2026-12-02) 공지(action "update")의 '업데이트' 버튼 — 큰 버전 안내(MajorUpdateDialog)의 '업데이트'와 같은 길: 정보 화면을 열고
-     * 바로 받기·설치. 다만 공지는 캐시로 버튼을 띄웠을 수 있어, 먼저 이 빌드의 채널(개발은 개발 릴리스)로 강제 확인한 뒤
+     * 바로 받기·설치. 다만 공지는 캐시로 버튼을 띄웠을 수 있어, 먼저 이 빌드의 채널(빌드마다 업데이트를 받는 곳)로 강제 확인한 뒤
      * 새 버전이 있을 때만 받습니다. 없으면 정보 화면에 '최신 버전이 설치되어 있습니다', 실패하면 그 이유가 남습니다.
      * 이미 받는 중이면 다시 확인하지 않고 정보 화면만 엽니다(진행 창이 그대로 보이게).
      */
@@ -1280,6 +1284,8 @@ private fun HiHanaEvoAppContent(
         runCatching { loadHomeBoard(false) }
         runCatching { loadSchedule(false) }
         runCatching { loadClassroom(false) }
+        // 앱으로 돌아올 때도 — 오늘 이미 확인했으면 네트워크 없이 끝납니다.
+        runCatching { ExamSchedule.refreshIfDue(context) }
     }
 
     suspend fun syncFromHana() {
@@ -1352,7 +1358,12 @@ private fun HiHanaEvoAppContent(
             when {
                 tab == TabIndex.BOARD -> loadBoard(true)
                 tab == TabIndex.CLASSROOM -> runCatching { loadClassroom(true) }
-                tab == TabIndex.HOME -> { loadHomeBoard(true); runCatching { loadClassroom(true) } }
+                tab == TabIndex.HOME -> {
+                    loadHomeBoard(true)
+                    runCatching { loadClassroom(true) }
+                    // 홈을 당겨 새로 고치면 시험 기간엔 개별 공지도 다시(오늘 이미 받았어도).
+                    if (linked) ExamSchedule.refreshManually(context)
+                }
                 tab == TabIndex.SCHEDULE && scheduleSubTab == 1 -> { loadSchedule(true); runCatching { loadClassroom(true) } }
             }
         } finally {
@@ -1409,11 +1420,12 @@ private fun HiHanaEvoAppContent(
 
     val slots = PlanSlot.slots(today)
     // 대시보드의 "남은 시간"이 흐르도록 20초마다 현재 시각을 갱신합니다.
-    var now by remember { mutableStateOf(LocalDateTime.now(PlanStore.seoulZone)) }
-    LaunchedEffect(Unit) {
+    // 개발자 탭 시험 데모의 시각을 고르면 홈('지금'·시험 카드)과 타임라인이 그 시각으로([ExamDemo.now], dev 빌드만 켤 수 있음).
+    var now by remember { mutableStateOf(ExamDemo.now(LocalDateTime.now(PlanStore.seoulZone))) }
+    LaunchedEffect(ExamDemo.scenario, ExamDemo.clock) {
         while (true) {
+            now = ExamDemo.now(LocalDateTime.now(PlanStore.seoulZone))
             delay(20_000)
-            now = LocalDateTime.now(PlanStore.seoulZone)
         }
     }
     // 앱을 다시 펼치면 — 20초 틱을 기다리지 않고 바로 지금 시각으로(홈 '지금'·급식 칸·남은 시간이 한동안 옛것으로 남던 것).
@@ -1427,7 +1439,7 @@ private fun HiHanaEvoAppContent(
             // checkRemoteNotice(공지와 같은 15분 제한)가 맡습니다.
             VersionPolicy.refreshState()
             if (first) { first = false; return@LifecycleEventObserver }
-            now = LocalDateTime.now(PlanStore.seoulZone)
+            now = ExamDemo.now(LocalDateTime.now(PlanStore.seoulZone))
             scope.launch {
                 if (PlanStore.today() != today) {
                     reload()
@@ -1459,7 +1471,7 @@ private fun HiHanaEvoAppContent(
     // 상태를 구분하기 위한 값 — 이게 없으면 로딩 중에도 "오늘 일정이 모두 끝났습니다"라는
     // 잘못된 문구가 떠서, 앱이 멈춘 것처럼(화면이 빈 것처럼) 보이는 원인이 됐습니다.
     val hasTimetable = remember(timetableRevision) { Timetable.fetchedWeek() != null }
-    val todayBlocks = remember(today, places, timetableRevision, MidnightSchedule.revision, HomeStaySchedule.revision, OutingSchedule.revision) {
+    val todayBlocks = remember(today, places, timetableRevision, MidnightSchedule.revision, HomeStaySchedule.revision, OutingSchedule.revision, ExamSchedule.revision) {
         Timetable.blocks(today) { places[it] }
     }
     // 귀가 기간 안내 — 귀가일 17:50(휴일 13:30) 뒤, 그 사이 날, 귀교일 밤 9시 전에만 (revision 을 읽어 설치가 바뀌면 다시 계산).
@@ -2509,7 +2521,7 @@ private fun HiHanaEvoAppContent(
     // 세 칸 바 모드에선 타임라인 위에서도 보이게 타임라인 다음에 그립니다.
     if (!axisMode) refreshIcon()
     if (axisMode) {
-        // 세 칸 바 [홈 · 타임라인 · ⊞] — 홈은 위의 예전 홈 그대로. 타임라인은 그 위를 덮는 시간 하나 화면, ⊞ 는 갈 곳 여덟,
+        // 세 칸 바 [홈 · 타임라인 · ⊞] — 홈은 위의 예전 홈 그대로. 타임라인은 그 위를 덮는 시간 하나 화면, ⊞ 는 갈 곳 열,
         // 고른 화면은 아래에서 올라오는 시트입니다. 바·⊞·시트는 홈의 머리·섬보다 위 층.
         val openAxisTab: (Int) -> Unit = { target ->
             when (target) {
@@ -2591,19 +2603,8 @@ private fun HiHanaEvoAppContent(
             onOpenWeather = { axisWeather = true },
             onOpenSettings = { settingsStartPage = null; showingSettings = true },
             onOpenSearch = { showingUnifiedSearch = true },
-            quickLinks = listOf(
-                QuickLink("library", "도서관 좌석", { painterResource(R.drawable.ic_local_library) }, Color(0xFF8E7CFF)) { seatService = SeatService.LIBRARY },
-                QuickLink("study_room", "면학실 좌석", { painterResource(R.drawable.ic_chair) }, Color(0xFF5C7CFA)) { seatService = SeatService.STUDY_ROOM },
-                QuickLink("classroom", "교과교실", { painterResource(R.drawable.ic_meeting_room) }, Color(0xFF14A8B8)) { quickApply = ApplyService.CLASSROOM },
-                QuickLink("outing", "외출·외박", { painterResource(R.drawable.ic_directions_run) }, Color(0xFF34B27D)) { quickApply = ApplyService.OUTING },
-                QuickLink("midnight", "심야면학", { painterResource(R.drawable.ic_bedtime) }, Color(0xFF4B4FC9)) { showingMidnight = true },
-                // 내역과 교실별 현황 — 외출 내역만 기본으로 켜 두고(QuickLinkStore.defaults) 나머지는 편집에서.
-                QuickLink("library_history", "도서관 내역", { painterResource(R.drawable.ic_menu_book) }, Color(0xFF9B8AE6)) { quickHistory = ApplyService.LIBRARY },
-                QuickLink("study_history", "면학실 내역", { painterResource(R.drawable.ic_query_stats) }, Color(0xFF6F8BE8)) { quickHistory = ApplyService.STUDY_ROOM },
-                QuickLink("outing_history", "외출 내역", { painterResource(R.drawable.ic_home_stay) }, Color(0xFF4FAE85)) { quickHistory = ApplyService.OUTING },
-                QuickLink("classroom_status", "교실별 현황", { painterResource(R.drawable.ic_school) }, Color(0xFF2E9FAE)) { showingQuickClassroomStatus = true },
-                QuickLink("penalty", "상벌점", { painterResource(R.drawable.ic_merit) }, Color(0xFFE0883A)) { showingPenalty = true },
-            ),
+            onOpenPenalty = { showingPenalty = true },
+            onOpenHanaNews = { showingHanaNews = true },
         )
         // ⊞ 에서 고른 화면 — 아래에서 올라오는 시트. 예전 탭 화면의 틀은 그리지 않습니다.
         if (tab != TabIndex.HOME && tab != TabIndex.DEV) key(tab, scheduleSubTab) {
@@ -2796,7 +2797,6 @@ private fun HiHanaEvoAppContent(
             else -> Unit
         }
     }
-    if (showingQuickClassroomStatus) ClassroomStatusScreen(onDismiss = { showingQuickClassroomStatus = false })
     if (showingPenalty) PenaltyScreen(
         onDismiss = { showingPenalty = false },
         onOpenPortal = { board ->
@@ -2804,6 +2804,7 @@ private fun HiHanaEvoAppContent(
             webPage = HanaWebPage("$PORTAL_BASE${board.page}", "${board.label} 상벌점")
         },
     )
+    if (showingHanaNews) HanaNewsScreen(onDismiss = { showingHanaNews = false })
     if (showingMidnight) MidnightStudyScreen(onDismiss = { showingMidnight = false; midnightSession = 1 }, initialSession = midnightSession)
 
     seatService?.let { service ->

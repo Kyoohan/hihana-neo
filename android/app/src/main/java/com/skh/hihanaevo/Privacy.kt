@@ -109,7 +109,7 @@ private val PRIVACY_HOSTS = listOf(
     PrivacyHost("심야면학 사이트", "심야면학 로그인 · 신청", "이름·비밀번호\nHTTPS", PvViolet),
     PrivacyHost("AI 요약 서버", "Cloudflare · 게시판 글 요약 · 데일리 브리핑 · 급식 특식 · 날씨 · 사용자 수 · 의견 보내기", "글 제목·본문\n과목·일정 제목\n급식 메뉴 이름\n익명 앱 번호\n보낸 의견", PvPink),
     PrivacyHost("나이스 교육정보", "급식 칼로리·영양·원산지", "학교 코드·날짜", PvOrange),
-    PrivacyHost("하나고 홈페이지", "급식 메뉴", "날짜", PvYellow),
+    PrivacyHost("하나고 홈페이지", "급식 메뉴 · 하나뉴스", "날짜 · 쪽·글 번호", PvYellow),
     PrivacyHost("GitHub", "업데이트 확인·다운로드", "보내는 정보 없음", PvGreen),
 )
 

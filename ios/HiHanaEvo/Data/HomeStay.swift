@@ -66,12 +66,29 @@ enum HomeStaySchedule {
 
     /// 날짜별 귀가 상태 — 귀교마다 그 앞(직전 귀교 뒤)의 가장 가까운 귀가와 짝을 짓고, 짝이 없으면 아는 날만 표시합니다
     /// (앞뒤를 추정해 비우지 않습니다 — 예전엔 귀교 열흘 전부터 비워 평일을 귀가로 띄웠습니다).
+    /// 포털 학사일정(지나간 것 기억 포함)의 귀가·귀교에 학교 배부 학사 달력(SemesterCalendar)의 것을 더해(합집합) 계산합니다 —
+    /// 포털에서 귀가일이 빠지거나 받기가 실패해도 귀가 기간이 잡히게(2026-12-05, 아이폰·아이패드에서 12/4~12/6 귀가가 안 잡힌 제보).
+    /// 그리고 운영 쪽에서 서버에 올린 보정(HomeStayRemote) — 더하기는 합집합에, 빼기는 계산할 때 그날 그 종류를 지웁니다(2026-12-05).
     static func compute(_ entries: [HanaScheduleEntry], grade: Int) -> [LocalDate: Schedule.HomeStay] {
-        compute(marks: merge(history, entries, today: .today()).compactMap(parse), grade: grade)
+        let fixes = HomeStayRemote.fixes()
+        return compute(marks: withFixes(withSemester(merge(history, entries, today: .today()).compactMap(parse)), fixes), grade: grade,
+                       removals: fixes.filter(\.remove))
     }
 
-    static func compute(marks: [Mark], grade: Int) -> [LocalDate: Schedule.HomeStay] {
-        let mine = marks.filter { $0.grades.isEmpty || $0.grades.contains(grade) }
+    /// 서버 보정의 '더하기'를 귀가·귀교 한 줄로 덧붙입니다(빼기는 compute 가).
+    static func withFixes(_ marks: [Mark], _ fixes: [HomeStayRemote.Fix]) -> [Mark] {
+        marks + fixes.filter { !$0.remove }.map { Mark(date: $0.date, leave: $0.leave, grades: $0.grades) }
+    }
+
+    /// 학사 달력의 귀가·귀교를 덧붙입니다. 같은 날 같은 종류는 compute 가 날짜로 묶어 하나로 셉니다.
+    static func withSemester(_ marks: [Mark]) -> [Mark] {
+        marks + SemesterCalendar.homeMarks.map { Mark(date: $0.date, leave: $0.leave, grades: $0.grades) }
+    }
+
+    /// removals — 관리자 보정의 '빼기': 그날 그 종류(귀가·귀교)를 내 학년에서 무시합니다(포털·학사 달력·보정 더하기 모두).
+    static func compute(marks: [Mark], grade: Int, removals: [HomeStayRemote.Fix] = []) -> [LocalDate: Schedule.HomeStay] {
+        let dropped = Set(removals.filter { $0.grades.isEmpty || $0.grades.contains(grade) }.map { "\($0.date.iso)|\($0.leave)" })
+        let mine = marks.filter { ($0.grades.isEmpty || $0.grades.contains(grade)) && !dropped.contains("\($0.date.iso)|\($0.leave)") }
         let leaves = Array(Set(mine.filter(\.leave).map(\.date))).sorted()
         let returns = Array(Set(mine.filter { !$0.leave }.map(\.date))).sorted()
         var map: [LocalDate: Schedule.HomeStay] = [:]
@@ -123,7 +140,7 @@ struct HomeStayExtras: Equatable {
                 let place = [b.title, b.room ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
                 x.firstPlan = ([b.statusLabel, place].filter { !$0.isEmpty }.joined(separator: " · "), b.start.hm)
             }
-            if let e = examDday(schedule, today: today), e.date >= back, e.date <= back.adding(days: 14) { x.exam = (e.name, e.days) }
+            if let e = examDday(schedule, today: today, grade: Prefs.shared.studentGrade), e.date >= back, e.date <= back.adding(days: 14) { x.exam = (e.name, e.days) }
             x.backAt = cutoff
         }
         return x.isEmpty ? nil : x

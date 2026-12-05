@@ -58,8 +58,11 @@ object HomeStaySchedule {
     @Volatile private var installedHolidays: Map<LocalDate, String>? = null
 
     suspend fun install(context: Context, entries: List<HanaScheduleEntry>, grade: Int): Boolean {
-        val marks = rememberMarks(context, entries)
-        val map = compute(marks, grade)
+        // 포털 학사일정의 귀가·귀교에 학교 배부 학사 달력([SemesterCalendar])의 귀가·귀교를 더합니다 — 포털에서 귀가일이 빠져도 잡히게.
+        // 그리고 운영 쪽에서 서버에 올린 보정([HomeStayRemote]) — 더하기는 합집합에, 빼기는 계산 직전에 그날 그 종류를 지웁니다.
+        val fixes = HomeStayRemote.fixes(context)
+        val marks = withFixes(withCalendar(rememberMarks(context, entries)), fixes)
+        val map = compute(marks, grade, fixes.filter { it.remove })
         // 공휴일(학사일정 빨간날)도 같은 학사일정에서 — 평일이라도 휴일 일과(1~4타임)로 바뀝니다.
         val holidays = entries.filter { it.code == HOLIDAY_CODE }.associate { it.date to it.name.trim() }
         if (map == installed && holidays == installedHolidays && Timetable.homeStayInstalled()) return false
@@ -76,6 +79,16 @@ object HomeStaySchedule {
 
     /** 귀가·귀교 한 건 — 날짜, 종류, 해당 학년(빈 목록이면 모든 학년). */
     internal data class Mark(val date: LocalDate, val leave: Boolean, val grades: Set<Int>, val name: String)
+
+    /**
+     * 학사 달력에 하드코딩한 귀가·귀교를 더한 목록(합집합). 같은 날 같은 종류가 겹쳐도 [compute] 가 날짜로 모으므로 한 번만 셉니다.
+     * (2026-12-05 제보: 아이폰·아이패드에서 12/4~12/6 귀가가 안 잡힘 — 원인은 확정 못 했고, 이 보강으로 포털과 상관없이 잡힙니다.)
+     */
+    internal fun withCalendar(marks: List<Mark>): List<Mark> = marks + SemesterCalendar.homeStayMarks
+
+    /** 서버 보정의 '더하기'를 귀가·귀교 한 줄로 덧붙입니다(빼기는 [compute] 가 처리). */
+    internal fun withFixes(marks: List<Mark>, fixes: List<HomeStayRemote.Fix>): List<Mark> =
+        marks + fixes.filter { !it.remove }.map { Mark(it.date, it.leave, it.grades, if (it.leave) "귀가(보정)" else "귀교(보정)") }
 
     /** 학사일정 한 줄이 귀가·귀교면 그 뜻을, 아니면 null. */
     internal fun parse(entry: HanaScheduleEntry): Mark? {
@@ -142,9 +155,11 @@ object HomeStaySchedule {
     /**
      * 날짜별 귀가 상태. 귀교마다 그 앞(직전 귀교 뒤)의 가장 가까운 귀가와 짝을 지어 귀가일·사이 날·귀교일을 표시합니다.
      * 짝이 없으면 아는 날만 — 귀가만 있으면 귀가일만, 귀교만 있으면 귀교일만 — 표시하고 그 앞뒤를 추정해 비우지 않습니다.
+     * [removals] — 관리자 보정의 '빼기': 그날 그 종류(귀가·귀교)를 내 학년에서 무시합니다(포털·학사 달력·보정 더하기 모두).
      */
-    internal fun compute(marks: List<Mark>, grade: Int): Map<LocalDate, Timetable.HomeStay> {
-        val mine = marks.filter { it.grades.isEmpty() || grade in it.grades }
+    internal fun compute(marks: List<Mark>, grade: Int, removals: List<HomeStayRemote.Fix> = emptyList()): Map<LocalDate, Timetable.HomeStay> {
+        val dropped = removals.filter { it.grades.isEmpty() || grade in it.grades }.map { it.date to it.leave }.toSet()
+        val mine = marks.filter { (it.grades.isEmpty() || grade in it.grades) && (it.date to it.leave) !in dropped }
         val leaves = java.util.TreeSet(mine.filter { it.leave }.map { it.date })
         val returns = java.util.TreeSet(mine.filter { !it.leave }.map { it.date })
         val map = mutableMapOf<LocalDate, Timetable.HomeStay>()
@@ -180,6 +195,8 @@ fun homeStayNotice(today: LocalDate, now: LocalDateTime): HomeStayNotice? {
         }
         Timetable.HomeStay.LEAVE, Timetable.HomeStay.AWAY -> {
             if (stay == Timetable.HomeStay.LEAVE && minutes < Timetable.homeLeaveAt(today)) return null
+            // 시험 날이면 '지금'은 시험 일과로 — 타임라인([Timetable] 귀가 중 처리)과 같게(2026-12-05).
+            if (stay == Timetable.HomeStay.AWAY && Timetable.examDay(today) != null) return null
             val back = Timetable.nextHomeReturn(today.plusDays(1))
             if (back == null) {
                 HomeStayNotice("편안한 귀가 보내세요", "귀교하면 일정이 다시 표시됩니다", "귀가 기간")
@@ -269,7 +286,7 @@ private suspend fun buildHomeStayExtras(
     }
 
     val exam = back?.let { date ->
-        examDday(HanaAcademicRepository.cachedSchedule(context), today)
+        examDday(HanaAcademicRepository.cachedSchedule(context), today, PlanStore.studentGrade(context))
             ?.takeIf { !it.date.isBefore(date) && !it.date.isAfter(date.plusDays(14)) }
             ?.let { it.name to it.days }
     }

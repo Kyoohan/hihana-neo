@@ -92,7 +92,7 @@ object LiquidLens {
             half r = content.eval(base + disp * (1.0 + ab)).r;
             half4 g = content.eval(base + disp);
             half b = content.eval(base + disp * (1.0 - ab)).b;
-            // 알파를 유지합니다 (premultiplied) — 하단 바 캡슐처럼 내용이 아이콘뿐이고 나머지가 투명한 경우,
+            // 불투명도 값을 유지합니다 (premultiplied) — 하단 바 캡슐처럼 내용이 아이콘뿐이고 나머지가 투명한 경우,
             // 그 밑에 따로 깔린 서리 유리가 비쳐야 합니다.
             half4 src = half4(r, g.g, b, g.a);
 

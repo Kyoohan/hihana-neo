@@ -52,4 +52,49 @@ final class HomeStayTests: XCTestCase {
                        [d(11, 19): .leave, d(11, 20): .away, d(11, 21): .away, d(11, 22): .return])
         XCTAssertEqual(HomeStaySchedule.merge([e(12, 4, "귀가(1,2)")], [e(11, 30, "3학년 수능후/ 특강", "SG02020000")], today: d(12, 1)), [])
     }
+
+    /// 포털 학사일정이 비어도(받기 실패·귀가일 누락) 학교 배부 학사 달력으로 12/4~12/6 귀가가 잡힙니다(2026-12-05 아이폰 제보).
+    func testSemesterCalendarWithoutPortal() {
+        let two = HomeStaySchedule.compute(marks: HomeStaySchedule.withSemester([]), grade: 2)
+        XCTAssertEqual(two[d(12, 4)], .leave)
+        XCTAssertEqual(two[d(12, 5)], .away)
+        XCTAssertEqual(two[d(12, 6)], .return)
+        XCTAssertEqual(two[d(12, 20)], .away)   // 12/18 귀가 ~ 12/27 귀교
+        XCTAssertNil(two[d(12, 14)])            // 시험 주는 학교에
+        // 3학년은 12/4 귀가가 아니고, 12/11 완전귀가는 그날만.
+        let three = HomeStaySchedule.compute(marks: HomeStaySchedule.withSemester([]), grade: 3)
+        XCTAssertNil(three[d(12, 5)])
+        XCTAssertEqual(three[d(12, 11)], .leave)
+        XCTAssertNil(three[d(12, 12)])
+        // 포털에도 같은 귀가가 있으면 합쳐도 결과는 같음(날짜로 묶음).
+        let both = HomeStaySchedule.compute(marks: HomeStaySchedule.withSemester([e(12, 4, "귀가(1,2)"), e(12, 6, "귀교(1,2)")].compactMap(HomeStaySchedule.parse)), grade: 2)
+        XCTAssertEqual(both[d(12, 5)], .away)
+        XCTAssertEqual(both, two)
+    }
+
+    /// 관리자 보정(2026-12-05): 더하기는 새 귀가 기간을, 빼기는 학교 달력의 귀가를 그 학년에서만 지웁니다(안드로이드 remoteFixes 와 같음).
+    func testRemoteFixes() throws {
+        let json = """
+        {"id":"x","items":[
+          {"date":"2026-12-11","kind":"leave","grades":[1,2]},
+          {"date":"2026-12-13","kind":"return","grades":[1,2]},
+          {"date":"2026-12-04","kind":"leave","grades":[2],"remove":true},
+          {"date":"bad","kind":"leave","grades":[]},
+          {"date":"2026-12-20","kind":"stay","grades":[]}
+        ]}
+        """
+        let o = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let fixes = HomeStayRemote.parse(o)
+        XCTAssertEqual(fixes.count, 3)
+        let marks = HomeStaySchedule.withFixes(HomeStaySchedule.withSemester([]), fixes)
+        let removals = fixes.filter(\.remove)
+        let two = HomeStaySchedule.compute(marks: marks, grade: 2, removals: removals)
+        XCTAssertEqual(two[d(12, 11)], .leave)
+        XCTAssertEqual(two[d(12, 12)], .away)
+        XCTAssertEqual(two[d(12, 13)], .return)
+        XCTAssertNil(two[d(12, 4)])
+        XCTAssertNil(two[d(12, 5)])
+        XCTAssertEqual(two[d(12, 6)], .return)
+        XCTAssertEqual(HomeStaySchedule.compute(marks: marks, grade: 1, removals: removals)[d(12, 5)], .away)
+    }
 }

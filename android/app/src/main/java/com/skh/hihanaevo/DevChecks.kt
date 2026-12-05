@@ -18,8 +18,12 @@ object DevChecks {
     }
 
     private const val SUMMARY = "https://hihana-summary.kyoohan0711ultra.workers.dev"
-    /** 개발 빌드 업데이트 주소(빌드 설정의 DEV_UPDATE_URL, …/dev) — 비어 있으면(출시 빌드) 이 확인을 건너뜁니다. */
-    private val DEV_URL get() = BuildConfig.DEV_UPDATE_URL
+    /**
+     * 개발 빌드끼리 업데이트하는 서버 주소 — 그런 서버를 쓰는 빌드에서만 덧붙는 기능이 앱을 켤 때 채웁니다. 비어 있으면(기본)
+     * 아래 확인들을 건너뜁니다.
+     */
+    @Volatile var devFeedUrl: String = ""
+    private val DEV_URL get() = devFeedUrl
 
     /** 요약 서버(요약·브리핑·날씨·공지를 함께 맡음)와 업데이트 서버. HTTP 응답이 오면 닿은 것 — 상태 코드까지 적습니다. */
     suspend fun servers(): String = withContext(Dispatchers.IO) {
@@ -58,7 +62,7 @@ object DevChecks {
         }.getOrElse { "사용자 수를 읽지 못했어요: ${it.message}" }
     }
 
-    /** dev-build 릴리스에 올라간 빌드 번호와 변경 사항 — 설치된 빌드와 나란히. */
+    /** 개발 빌드 서버에 올라간 빌드 번호와 변경 사항 — 설치된 빌드와 나란히. */
     suspend fun devBuild(): String = withContext(Dispatchers.IO) {
         runCatching {
             if (DEV_URL.isBlank()) error("개발 빌드가 아니에요")

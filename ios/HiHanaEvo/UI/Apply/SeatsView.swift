@@ -25,6 +25,9 @@ struct SeatsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let examNotice = ExamApplyNotice.text(service == .library ? .library : .studyRoom, today: model.today, grade: Prefs.shared.studentGrade) {
+                    ExamNoticeLine(text: examNotice)
+                }
                 controls
                 content
             }
@@ -54,7 +57,8 @@ struct SeatsView: View {
             slots = fit.isEmpty ? all : fit
             await refreshDevice()
             slotId = (slots.first { sessionNumber($0.label) == initialSession } ?? slots.first)?.id
-            if slotId == nil { error = "타임 목록을 불러오지 못했습니다"; loading = false }
+            // 포털이 빈 타임 목록을 준 것(지금 신청할 수 있는 타임이 없음)과 못 읽은 것을 가릅니다 — 못 읽으면 기본 타임이 와서 여기 오지 않습니다.
+            if slotId == nil { error = all.isEmpty ? "지금 신청할 수 있는 타임이 없습니다" : "타임 목록을 불러오지 못했습니다"; loading = false }
         }
         .onChange(of: slotId) { _, id in
             guard id != nil else { return }

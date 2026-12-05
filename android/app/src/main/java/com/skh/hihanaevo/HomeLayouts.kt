@@ -228,7 +228,9 @@ internal fun BentoHome(
         // 3) 날씨 | 시험까지(같은 높이), 그 아래 이미 본 데일리 브리핑. 남은 일정은 타임라인이 보여 주므로 홈에 두지 않습니다.
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
             weather(Modifier.weight(1f).fillMaxHeight())
-            ExamTile(today, schedule, Modifier.weight(1f).fillMaxHeight(), onOpenSchedule)
+            // 학사 달력(하드코딩)의 내 학년 정기고사를 먼저, 그 밖의 기간만 포털 학사일정에서.
+            val exam = remember(schedule, today, studentGrade) { examDday(schedule, today, studentGrade) }
+            ExamTile(exam, Modifier.weight(1f).fillMaxHeight(), onOpenSchedule)
         }
     }
     if (wide) {
@@ -435,8 +437,7 @@ private fun ClassroomTile(snapshot: ClassroomSnapshot?, onOpenTab: () -> Unit, o
 
 /** 시험까지 — 다가오는 시험 D-day, 없으면 학사일정 바로가기. */
 @Composable
-private fun ExamTile(today: LocalDate, schedule: List<HanaScheduleEntry>, modifier: Modifier, onClick: () -> Unit) {
-    val exam = remember(schedule, today) { examDday(schedule, today) }
+private fun ExamTile(exam: ExamDday?, modifier: Modifier, onClick: () -> Unit) {
     BentoTile("시험까지", Color(0xFF8E7CFF), modifier, onClick) {
         if (exam == null) {
             DashboardEmpty("다가오는 시험이 없습니다")
@@ -667,7 +668,7 @@ internal fun BentoPreview(modifier: Modifier = Modifier) {
         }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
             WeatherTile(onOpen = {}, modifier = Modifier.weight(1f).fillMaxHeight())
-            ExamTile(today, exams, Modifier.weight(1f).fillMaxHeight(), onClick = {})
+            ExamTile(remember(today) { examDday(exams, today) }, Modifier.weight(1f).fillMaxHeight(), onClick = {})
         }
     }
 }

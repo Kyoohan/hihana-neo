@@ -68,10 +68,10 @@ internal fun todayBrief(schedule: List<HanaScheduleEntry>, studentGrade: Int, ex
         .sortedWith(compareBy<AgendaItem>({ it.academic?.code == SUPERVISION_CODE }, { it.time ?: "" }, { !it.deadline }, { it.source.ordinal }))
 
 /** 나우 브리프의 은은한 새벽빛 — 다른 카드(서리 재질)와 한눈에 갈리도록 불투명 그라데이션. */
-private data class BriefPalette(val colors: List<Color>, val text: Color, val sub: Color, val edge: Color, val chip: Color)
+internal data class BriefPalette(val colors: List<Color>, val text: Color, val sub: Color, val edge: Color, val chip: Color)
 
 @Composable
-private fun briefPalette(): BriefPalette =
+internal fun briefPalette(): BriefPalette =
     if (MaterialTheme.colorScheme.isDark) BriefPalette(
         colors = listOf(Color(0xFF1B2646), Color(0xFF2A2044), Color(0xFF3A2826)),
         text = Color(0xFFF2F3F7),

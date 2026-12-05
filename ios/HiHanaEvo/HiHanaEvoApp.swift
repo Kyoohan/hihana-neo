@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         BackgroundWork.register()
         BackgroundWork.scheduleRefresh()
         UNUserNotificationCenter.current().delegate = self
+        // 사이드로딩 서명 만료 하루 전·당일 알림(2026-12-03).
+        SignExpiry.schedule()
         #if DEBUG
         LiveDayTest.startIfAsked()
         #endif
@@ -68,6 +70,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 // 여러 새 글을 묶은 알림 — 그 게시판 목록으로(안드로이드 BoardNotifier 와 같게, 2026-12-02 점검).
                 if let raw = info["board"] as? Int, let c = BoardCategory(rawValue: raw) { AppModel.current?.selectBoard(c) }
                 if isPad { nav.open(.board) } else { nav.tab = .home; nav.paths[.home] = [.board] }
+            case "sidestore":
+                // 서명 만료 알림 — SideStore 에서 새로 고치도록 바로 엽니다(2026-12-03).
+                SignExpiry.openSideStore()
             case "notice":
                 // 앱 공지(2026-12-02) — 옮겨 갈 화면은 없고, 앱이 앞으로 오면 RootView.checkPrompts 가 아직 닫지 않은 그 공지를 팝업으로 띄웁니다.
                 break

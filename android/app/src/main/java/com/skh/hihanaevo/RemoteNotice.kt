@@ -42,7 +42,7 @@ import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 /**
- * 원할 때 띄우는 공지 팝업 — 요약 서버 /notice 의 한 건(summary-worker/notice.mjs·관리자 앱으로 올리고 내림). 업데이트가 아니어도
+ * 원할 때 띄우는 공지 팝업 — 요약 서버 /notice 의 한 건(summary-worker/notice.mjs·관리 도구로 올리고 내림). 업데이트가 아니어도
  * 사용자에게 알릴 것이 있을 때(클래스룸 다시 허용 등) 씁니다. 칸의 뜻은 summary-worker/src/index.ts 의 noticeAdmin 위 설명.
  */
 data class RemoteNotice(
@@ -75,6 +75,11 @@ object RemoteNoticeStore {
     private const val KEY_SEEN = "seen"
     private const val KEY_CHECKED = "checked_at"
     private const val KEY_INSTALL = "install_id"
+    /** 안드로이드 에뮬레이터인지 — 공식 에뮬레이터 이미지(ranchu·goldfish, sdk_gphone)만 봅니다. */
+    private val isEmulator: Boolean by lazy {
+        android.os.Build.HARDWARE in setOf("ranchu", "goldfish") ||
+            android.os.Build.PRODUCT.startsWith("sdk_gphone") || android.os.Build.FINGERPRINT.startsWith("generic")
+    }
     /** (2026-12-02) 마지막으로 받은 공지 원문(204 면 빈 문자열) — 15분 안의 복귀·알림 탭에서도 네트워크 없이 다시 판단합니다. */
     private const val KEY_LAST = "last_raw"
     /** (2026-12-02) 백그라운드 확인 시각 — 앱 안 확인(KEY_CHECKED)과 따로 셉니다. */
@@ -107,6 +112,8 @@ object RemoteNoticeStore {
     suspend fun pending(context: Context, network: Boolean = true): RemoteNotice? = withContext(Dispatchers.IO) {
         val p = prefs(context)
         val now = System.currentTimeMillis()
+        // (2026-12-05) 귀가·귀교 보정 — 공지보다 짧게 5분에 한 번까지(관리자가 바꾼 귀가일이 빨리 닿게). 실패는 무시.
+        if (network) runCatching { HomeStayRemote.refresh(context) }
         if (network && now - p.getLong(KEY_CHECKED, 0L) >= INTERVAL_MS) {
             // 사용자 수(익명) — 공지를 묻는 김에 무작위 앱 번호·앱 종류·버전을 함께 보냅니다(서버가 하루 한 번만 셈, 개인정보 보호 화면에 안내).
             // 실패하면 마지막으로 받은 공지로 판단합니다 — 다음 복귀 때 다시 묻도록 확인 시각은 성공했을 때만 적습니다.
@@ -131,6 +138,8 @@ object RemoteNoticeStore {
     }
 
     private suspend fun backgroundOnce(context: Context) {
+        // (2026-12-05) 귀가·귀교 보정도 — 앱을 열지 않아도 위젯·Now Bar 의 귀가 기간이 바뀌게(5분에 한 번까지, 공지 간격과 따로).
+        runCatching { HomeStayRemote.refresh(context) }
         val p = prefs(context)
         val now = System.currentTimeMillis()
         val lastAsked = maxOf(p.getLong(KEY_CHECKED, 0L), p.getLong(KEY_BG_CHECKED, 0L))
@@ -154,7 +163,8 @@ object RemoteNoticeStore {
     private fun fetch(context: Context, countAsOpen: Boolean): String? {
         val request = Request.Builder().url(ENDPOINT)
             .header("x-app", "hihana-neo")
-            .apply { if (countAsOpen) header("x-install", installId(context)) }
+            // 에뮬레이터는 세지 않습니다(2026-12-02) — 시험하며 지웠다 깔 때마다 새 번호가 생겨 사용자 수가 부풀었습니다.
+            .apply { if (countAsOpen && !isEmulator) header("x-install", installId(context)) }
             .header("x-platform", "android")
             .header("x-version", BuildConfig.VERSION_NAME)
             .build()

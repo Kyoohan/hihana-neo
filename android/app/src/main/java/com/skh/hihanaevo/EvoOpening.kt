@@ -963,7 +963,7 @@ private fun unitSegmentTo(m: Matrix, x0: Float, y0: Float, x1: Float, y1: Float)
 }
 
 /**
- * 검정 램프 (0,0)→(1,0) 의 알파 0→1 을, 축 p0→p1 위에서 a0→a1 로 선형 변하게 놓는 행렬.
+ * 검정 램프 (0,0)→(1,0) 의 불투명도 0→1 을, 축 p0→p1 위에서 a0→a1 로 선형 변하게 놓는 행렬.
  * 셰이더 x 가 a 일 때의 위치 q = (a − a0)/(a1 − a0) (p0→p1 비율).  a0 ≈ a1 이면 축을 길게 늘여 근사.
  */
 private fun rampTo(m: Matrix, p0x: Float, p0y: Float, p1x: Float, p1y: Float, a0: Float, a1: Float) {

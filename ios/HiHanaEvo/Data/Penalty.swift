@@ -5,7 +5,7 @@ import Foundation
  * 목록 POST {dir}selectPointMemList.json {cp, pageSize} — 학생 번호를 비워 보내 로그인한 본인 것만 받습니다(다른 학생 번호는 보내지 않음).
  * 학생은 보기 전에 본인확인번호 6자리 확인이 필요합니다: 상태 GET /main/login/step-up/status.json?purpose=PENALTY_VIEW → {valid},
  * 확인 POST /main/login/auth/verifyPin {memPinNum, newEnv=false, authPurpose=PENALTY_VIEW}. 확인 없이 목록을 부르면 401.
- * 번호는 앱에 저장하지 않습니다 — 포털이 일부러 한 번 더 잠근 정보라 필요할 때마다 묻습니다.
+ * 맞은 번호는 (2026-12-05 사용자 요청으로) 비밀번호와 같은 키체인에 두고 한 번 대신 넣습니다 — PortalPin.
  * 누계는 포털 화면과 같게: 학년별로 발생일 순으로 더하고(상점·지도 차감 +, 벌점 −), 맨 위 학년의 최종값이 지금 누계.
  */
 enum PenaltyBoard: String, CaseIterable, Hashable {
@@ -68,16 +68,11 @@ enum PenaltyAPI {
         return (json["valid"] as? Bool) == true || json.str("valid") == "true" || json.str("valid") == "1"
     }
 
-    /// 맞으면 nil, 틀리면 포털 문구.
-    static func verifyPin(_ pin: String) async throws -> String? {
-        let raw = try await PortalClient.shared.authenticatedRaw(
-            "/main/login/auth/verifyPin",
-            params: [("memPinNum", pin), ("newEnv", "false"), ("authPurpose", purpose)],
-            method: "POST", referer: PortalClient.base + "/main/login/step-up.do")
-        guard let json = try? JSONSerialization.jsonObject(with: Data(raw.body.utf8)) as? [String: Any] else { return "본인확인 중 오류가 발생했습니다" }
-        let ok = (json["result"] as? Bool) == true || json.str("result") == "true" || json.str("result") == "1"
-        return ok ? nil : (json.str("retMsg") ?? json.str("message") ?? "본인확인번호가 일치하지 않습니다")
-    }
+    /// 맞으면 nil, 틀리면 포털 문구 — 맞은 번호는 PortalPin 이 기억합니다.
+    static func verifyPin(_ pin: String) async throws -> String? { try await PortalPin.verify(pin, purpose: purpose) }
+
+    /// 기억한 번호로 한 번 대신 확인 — PortalPin.autoVerify.
+    static func autoVerify() async -> Bool { await PortalPin.autoVerify(purpose: purpose) }
 
     static func fetch(_ board: PenaltyBoard) async throws -> PenaltyRecord {
         func once() async throws -> RawResponse {

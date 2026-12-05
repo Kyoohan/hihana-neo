@@ -215,11 +215,14 @@ struct TimetableWeek: Equatable, Codable {
 enum NextUp: Equatable {
     case lesson(period: Int, Lesson)
     case study(StudySession, StudyPlace?)
+    /// 시험 날 한 교시(시험·자습).
+    case exam(ExamPeriod)
 
     var title: String {
         switch self {
         case .lesson(_, let l): l.title
         case .study(_, let p): p?.name ?? "위치 미설정"
+        case .exam(let e): e.title
         }
     }
 
@@ -227,10 +230,69 @@ enum NextUp: Equatable {
         switch self {
         case .lesson(_, let l): l.place
         case .study(_, let p): p?.detail
+        case .exam(let e): e.roomText
         }
     }
 
-    var period: Int? { if case .lesson(let p, _) = self { p } else { nil } }
+    var period: Int? {
+        switch self {
+        case .lesson(let p, _): p
+        case .exam(let e): e.period
+        case .study: nil
+        }
+    }
+}
+
+/// 시험 날 한 교시 — 개별 공지에 내 시험이 있으면 과목·고사실, 없으면 자습(전날 1타임 면학 자리), 아직 모르면 교시만.
+struct ExamPeriod: Equatable {
+    enum Kind: Equatable {
+        case exam(subject: String, room: String?)
+        case selfStudy(StudyPlace?)
+        /// 개별 공지를 아직 못 받아 이 교시에 내 시험이 있는지 모름.
+        case unknown
+    }
+    let period: Int
+    let kind: Kind
+    /// 입실 시각(자정 기준 분) — 예비령, 시작 10분 전.
+    let checkIn: Int
+
+    var isSelfStudy: Bool { if case .selfStudy = kind { true } else { false } }
+
+    var statusLabel: String { isSelfStudy ? "\(period)교시 자습" : "\(period)교시 시험" }
+
+    var title: String {
+        switch kind {
+        case .exam(let subject, _): subject
+        case .selfStudy: "자습"
+        case .unknown: "\(period)교시 시험"
+        }
+    }
+
+    /// 고사실과 입실 시각("A302 · 8:10 입실") — 자습은 그 자리("도서관 2-46").
+    var roomText: String? {
+        let checkInText = "\(ExamDayTimes.clock(checkIn)) 입실"
+        switch kind {
+        case .exam(_, let room): return [room, checkInText].compactMap { $0 }.joined(separator: " · ")
+        case .selfStudy(let place): return place.map { p in [p.name, p.detail].compactMap { $0 }.joined(separator: " ") }
+        case .unknown: return checkInText
+        }
+    }
+
+    /// 하루 목록의 짧은 이름 — "1교시 화학Ⅱ" · "2교시 자습" · "3교시 시험".
+    var shortLabel: String { kind == .unknown ? statusLabel : "\(period)교시 \(title)" }
+
+    var accent: Accent {
+        if case .selfStudy(let p) = kind { return p?.accent ?? .idle }
+        return .lesson
+    }
+
+    var symbol: String {
+        switch kind {
+        case .exam(let subject, _): SubjectIcon.symbol(forKey: SubjectIcon.key(for: subject))
+        case .selfStudy(let p): p?.symbol ?? "book"
+        case .unknown: "pencil.and.list.clipboard"
+        }
+    }
 }
 
 /// 쉬는 시간·식사처럼 다음 것을 기다리는 구간.
@@ -258,6 +320,8 @@ enum BlockKind: Equatable {
     case gap(Gap)
     /// 외출·외박 — 그동안의 일과 대신.
     case outing(OutingSpan)
+    /// 시험 날 한 교시(시험·자습) — 그날은 시간표 대신.
+    case exam(ExamPeriod)
     /// 면학이 끝난 뒤 다음 날 기상 전까지 — 아무것도 보이지 않습니다.
     case blank
 }
@@ -275,6 +339,7 @@ struct Block: Equatable, Identifiable {
         case .study(let s, _): s.name
         case .gap(let g): g.label
         case .outing(let o): (o.overnight ? "외박" : "외출") + (o.pending ? " · 승인 대기" : "")
+        case .exam(let e): e.statusLabel
         case .blank: ""
         }
     }
@@ -285,6 +350,7 @@ struct Block: Equatable, Identifiable {
         case .study(_, let p): p?.name ?? "위치 미설정"
         case .gap(let g): g.next?.title ?? g.fallbackTitle
         case .outing(let o): o.reason ?? (o.overnight ? "외박 중" : "외출 중")
+        case .exam(let e): e.title
         case .blank: ""
         }
     }
@@ -299,6 +365,7 @@ struct Block: Equatable, Identifiable {
         case .study(_, let p): p?.detail
         case .gap(let g): g.next?.room
         case .outing(let o): "\(o.end.localDate == start.localDate ? "" : "\(o.end.localDate.month)/\(o.end.localDate.day) ")\(o.end.hm) 복귀"
+        case .exam(let e): e.roomText
         case .blank: nil
         }
     }
@@ -312,6 +379,7 @@ struct Block: Equatable, Identifiable {
         case .study(_, let p): p?.accent ?? .idle
         case .gap(let g): g.accent
         case .outing: .outing
+        case .exam(let e): e.accent
         case .blank: .idle
         }
     }
@@ -324,9 +392,11 @@ struct Block: Equatable, Identifiable {
             switch g.next {
             case .lesson(_, let l): l.symbol
             case .study(_, let p): p?.symbol ?? "mappin.and.ellipse"
+            case .exam(let e): e.symbol
             case nil: "mappin.and.ellipse"
             }
         case .outing: "figure.walk"
+        case .exam(let e): e.symbol
         case .blank: "moon"
         }
     }

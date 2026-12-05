@@ -45,6 +45,7 @@ enum DebugRoutes {
             case "outingHistory": .history(.outing)
             case "libraryHistory": .history(.library)
             case "penalty": .penalty
+            case "hananews": .hanaNews
             default: nil
             }
             if let r { Navigator.shared.open(r) }

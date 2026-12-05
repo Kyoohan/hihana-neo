@@ -32,7 +32,9 @@ struct WidgetData: Codable, Equatable {
             placeFor: { date, slot in all[date.iso]?[slot.rawValue].flatMap(StudyPlace.init(storageValue:)) ?? slot.defaultPlace },
             midnight: Dictionary(uniqueKeysWithValues: midnightRaw.compactMap { k, v in LocalDate(iso: k).map { ($0, v) } }),
             homeStay: Dictionary(uniqueKeysWithValues: homeStay.compactMap { k, v in LocalDate(iso: k).map { ($0, v) } }),
-            outings: outings)
+            outings: outings,
+            // 시험 날 일과 — 하드코딩 시험 기간과 앱이 받아 둔 개별 공지의 내 시험(공유 캐시)으로 앱과 같게.
+            exams: ExamPlan.load(grade: Prefs.shared.studentGrade))
     }
 }
 

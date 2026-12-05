@@ -209,7 +209,7 @@ fun AcademicTab(
                 val merged = Agenda.merge(if (scheduleError != null) emptyList() else schedule, studentGrade, agendaExtras, today).filterNot { it.longRunning }
 
                 if (scheduleError == null) {
-                    examDday(schedule, today)?.let { exam ->
+                    examDday(schedule, today, studentGrade)?.let { exam ->
                         item { ExamDdayCard(exam) }
                     }
 

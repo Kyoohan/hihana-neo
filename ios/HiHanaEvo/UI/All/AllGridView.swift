@@ -2,7 +2,7 @@ import SwiftUI
 
 /*
  * 아이폰 '전체' 탭의 첫 화면 — 안드로이드 ⊞ 모든 기능(TimeAxis.kt AxisPanel)과 같은 모양의 격자.
- * 갈 곳 여덟은 카드 한 장에 두 칸씩, 바로 가기는 카드 한 장에 세 칸씩 — 칸 사이는 가는 선. 고르면 이 탭의 스택에 그 화면을
+ * 갈 곳 열을 카드 한 장에 두 칸씩, 스크롤 없이 화면을 꽉 채워 — 칸 사이는 가는 선(바로 가기는 2026-12-05 에 없앰). 고르면 이 탭의 스택에 그 화면을
  * 밀어 넣어, '<'로 돌아오면 다시 이 격자입니다.
  * (15.2 에서는 탭 대신 아래에서 올라오는 시트였는데 iOS 26 에서 화면이 깨져 탭으로 되돌렸습니다 — RootView.phoneTabs 설명.)
  * 아이패드는 사이드바에 갈 곳이 모두 있어 쓰지 않습니다.
@@ -10,41 +10,23 @@ import SwiftUI
 struct AllGridView: View {
     @SharedModel private var model
     @Environment(\.palette) private var palette
-    private var store = QuickLinkStore.shared
-    @State private var editing = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                grid(destinations, columns: 2, height: 116) { d in destinationCell(d) }
-                HStack {
-                    Text("바로 가기").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("편집") { editing = true }.font(.subheadline.weight(.semibold))
-                }
-                .padding(.horizontal, 6)
-                .padding(.top, 4)
-                let chosen = store.keys.compactMap { k in QuickLink.all.first { $0.key == k } }
-                if chosen.isEmpty {
-                    Text("'편집'을 눌러 자주 여는 곳을 두세요.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
-                } else {
-                    grid(chosen, columns: 3, height: 86) { q in quickCell(q) }
-                }
-            }
+        // 스크롤 없이 탭 막대 위까지 꽉 — 줄 높이는 남는 높이를 다섯 줄이 똑같이 나눠 가집니다(안드로이드 AxisPanel 과 같음).
+        grid(destinations, columns: 2) { d in destinationCell(d) }
             .padding(.horizontal, 16)
-            .padding(.bottom, 24)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .navigationTitle("전체")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 0) {
-                    BarButton(title: "통합 검색", symbol: "magnifyingglass") { go(.search) }
-                    BarButton(title: "설정", symbol: "gearshape") { go(.settings(nil)) }
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("전체")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 0) {
+                        BarButton(title: "통합 검색", symbol: "magnifyingglass") { go(.search) }
+                        BarButton(title: "설정", symbol: "gearshape") { go(.settings(nil)) }
+                    }
                 }
             }
-        }
-        .navigationDestination(isPresented: $editing) { QuickLinkEditView().pageBackground() }
     }
 
     /// 이 탭의 스택에 그 화면을 밀어 넣습니다.
@@ -53,20 +35,24 @@ struct AllGridView: View {
     // MARK: 칸
 
     /// 카드 한 장에 [columns] 칸씩 — 칸마다 따로 띄우면 구멍이 숭숭해 보여 한 장으로 묶고 가는 선으로 나눕니다(안드로이드와 같음).
-    private func grid<T: Identifiable, Cell: View>(_ items: [T], columns: Int, height: CGFloat, @ViewBuilder cell: @escaping (T) -> Cell) -> some View {
+    /// 줄 높이는 정하지 않고 카드 높이를 줄마다 똑같이 나눕니다.
+    private func grid<T: Identifiable, Cell: View>(_ items: [T], columns: Int, @ViewBuilder cell: @escaping (T) -> Cell) -> some View {
         let line = palette.onSurface.opacity(0.10)
         let rows = stride(from: 0, to: items.count, by: columns).map { Array(items[$0..<min($0 + columns, items.count)]) }
         return OneUiCard(cornerRadius: 26, padding: EdgeInsets()) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
-                if r > 0 { line.frame(height: 0.7).padding(.horizontal, 16) }
-                HStack(spacing: 0) {
-                    ForEach(0..<columns, id: \.self) { c in
-                        if c > 0 { (c < row.count ? line : .clear).frame(width: 0.7).padding(.vertical, 16) }
-                        if c < row.count { cell(row[c]).frame(maxWidth: .infinity, maxHeight: .infinity) } else { Color.clear.frame(maxWidth: .infinity) }
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                    if r > 0 { line.frame(height: 0.7).padding(.horizontal, 16) }
+                    HStack(spacing: 0) {
+                        ForEach(0..<columns, id: \.self) { c in
+                            if c > 0 { (c < row.count ? line : .clear).frame(width: 0.7).padding(.vertical, 16) }
+                            if c < row.count { cell(row[c]).frame(maxWidth: .infinity, maxHeight: .infinity) } else { Color.clear.frame(maxWidth: .infinity) }
+                        }
                     }
+                    .frame(maxHeight: .infinity)
                 }
-                .frame(height: height)
             }
+            .frame(maxHeight: .infinity)
         }
     }
 
@@ -89,19 +75,6 @@ struct AllGridView: View {
         .buttonStyle(RowPressStyle())
     }
 
-    /// 색 원 아이콘과 이름만.
-    private func quickCell(_ q: QuickLink) -> some View {
-        Button { go(q.route) } label: {
-            VStack(spacing: 8) {
-                SolidCircleIcon(symbol: q.symbol, color: q.color, size: 30)
-                Text(q.label).font(.subheadline.weight(.semibold)).foregroundStyle(palette.onSurface).lineLimit(1).minimumScaleFactor(0.85)
-            }
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .buttonStyle(RowPressStyle())
-    }
-
     private var destinations: [AllDestination] {
         [
             AllDestination(label: "시간표", symbol: "tablecells.fill", color: Color(argb: 0xFF4C8DF6), hint: "이번 주 수업", route: .timetable),
@@ -113,6 +86,8 @@ struct AllGridView: View {
             AllDestination(label: "알리미", symbol: "tray.fill", color: Color(argb: 0xFFFF6B6B),
                            hint: model.alimUnread > 0 ? "안 읽은 알리미 \(model.alimUnread)건" : "학교에서 온 알림", badge: model.alimUnread, route: .alim),
             AllDestination(label: "날씨", symbol: "cloud.sun.fill", color: Color(argb: 0xFF3B9BF5), hint: "시간별·주간 예보", route: .weather(until: nil)),
+            AllDestination(label: "상벌점", symbol: "rosette", color: Color(argb: 0xFFE0883A), hint: "상점·벌점 기록", route: .penalty),
+            AllDestination(label: "하나뉴스", symbol: "text.below.photo.fill", color: Color(argb: 0xFFD8629A), hint: "학교 홈페이지 소식", route: .hanaNews),
         ]
     }
 }
@@ -136,45 +111,5 @@ struct SolidCircleIcon: View {
     var body: some View {
         Image(systemName: symbol).font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white)
             .frame(width: size, height: size).background(color, in: Circle())
-    }
-}
-
-/// 바로 가기 편집 — 고른 칸은 끌어서 순서를 바꾸고 빼기, 아래 '더할 수 있는 곳'에서 더하기. 바꾸는 즉시 저장.
-private struct QuickLinkEditView: View {
-    private var store = QuickLinkStore.shared
-
-    var body: some View {
-        let chosen = store.keys.compactMap { k in QuickLink.all.first { $0.key == k } }
-        let rest = QuickLink.all.filter { !store.keys.contains($0.key) }
-        List {
-            Section {
-                ForEach(chosen) { q in
-                    Label { Text(q.label) } icon: { SolidCircleIcon(symbol: q.symbol, color: q.color, size: 28) }.materialRow()
-                }
-                .onMove { store.keys.move(fromOffsets: $0, toOffset: $1) }
-                .onDelete { idx in
-                    let keys = idx.map { chosen[$0].key }
-                    store.keys.removeAll { keys.contains($0) }
-                }
-            } header: { Text("바로 가기") } footer: {
-                if chosen.isEmpty { Text("아래에서 자주 여는 곳을 더하세요.") }
-            }
-            if !rest.isEmpty {
-                Section("더할 수 있는 곳") {
-                    ForEach(rest) { q in
-                        Button { withAnimation { store.keys.append(q.key) } } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(.white, .green)
-                                Label { Text(q.label).foregroundStyle(.primary) } icon: { SolidCircleIcon(symbol: q.symbol, color: q.color, size: 28) }
-                            }
-                        }
-                        .materialRow()
-                    }
-                }
-            }
-        }
-        .environment(\.editMode, .constant(.active))
-        .navigationTitle("바로 가기 편집")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

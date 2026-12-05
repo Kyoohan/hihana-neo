@@ -5,7 +5,9 @@ import Observation
 enum SharedContainer {
     /// 원래 App Group. SideStore·AltStore 로 사이드로딩하면 무료 계정에 등록된 다른 ID(예: "group.com.skh.hihanaevo.ABCDE12345")
     /// 로 다시 서명하고 그 값을 Info.plist 의 `ALTAppGroups` 에 적어 두므로, 있으면 그쪽을 씁니다 — 앱과 위젯이 같은 값을 받습니다.
-    static let baseGroupID = "group.com.skh.hihanaevo"
+    /// 빌드가 Info.plist 의 `HHAppGroup` 에 적어 둔 값(project.yml 의 group.$(HH_BUNDLE_BASE)) — 앱 ID 바탕을 바꾼 빌드는
+    /// 저장 공간도 따로 씁니다(2026-12-02). 없으면 원래 값.
+    static let baseGroupID = Bundle.main.object(forInfoDictionaryKey: "HHAppGroup") as? String ?? "group.com.skh.hihanaevo"
 
     static let groupID: String = {
         let resigned = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []

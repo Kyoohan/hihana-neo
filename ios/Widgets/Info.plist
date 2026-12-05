@@ -3,7 +3,8 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>ko</string>
-	<key>CFBundleDisplayName</key><string>HiHana Evo</string>
+	<key>CFBundleDisplayName</key><string>$(HH_DISPLAY_NAME)</string>
+	<key>HHAppGroup</key><string>group.$(HH_BUNDLE_BASE)</string>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

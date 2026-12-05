@@ -228,6 +228,16 @@ struct AboutView: View {
                     Button(updater.checking ? "확인 중…" : "업데이트 확인") { Task { await updater.check(force: true) } }
                         .disabled(updater.checking).materialRow()
                 }
+                // 사이드로딩 서명 만료(2026-12-03) — SideStore 로 깐 앱에만 보입니다. 이틀 이하면 주황색과 새로 고침 단추.
+                if let e = SignExpiry.expiration, let left = SignExpiry.daysLeft() {
+                    LabeledContent("서명 만료") {
+                        Text("\(e.formatted(.dateTime.month().day().hour().minute().locale(Locale(identifier: "ko_KR")))) · \(left <= 0 ? "오늘" : "\(left)일 남음")")
+                            .foregroundStyle(left <= 2 ? Color.orange : Color.secondary)
+                    }.materialRow()
+                    if left <= 2 && AppUpdater.hasSideStore {
+                        Button("SideStore에서 새로 고침") { SignExpiry.openSideStore() }.materialRow()
+                    }
+                }
                 Button("SideStore에 HiHana 소스 추가") { UIApplication.shared.open(AppUpdater.addSourceLink) }
                     .disabled(!AppUpdater.hasSideStore).materialRow()
             } header: { Text("업데이트") } footer: {

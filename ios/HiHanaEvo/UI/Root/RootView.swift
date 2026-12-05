@@ -120,7 +120,12 @@ struct RootView: View {
             // 돌아올 땐 background → inactive → active 로 두 번 바뀌어 'old == .background && new == .active' 는 맞지 않을 수 있습니다
             // — 백그라운드에 다녀왔는지를 따로 기억해 두고 active 가 될 때 새로 고칩니다.
             if new == .background { wasBackground = true }
-            if new == .active && wasBackground { wasBackground = false; Task { await refreshVersionPolicy(); await model.resumed(); await checkPrompts() } }
+            if new == .active && wasBackground {
+                wasBackground = false
+                // SideStore 에서 새로 고치고 돌아왔으면 만료가 밀렸으니 알림도 새 시각으로(2026-12-03).
+                SignExpiry.schedule()
+                Task { await refreshVersionPolicy(); await model.resumed(); await checkPrompts() }
+            }
             // 다녀오지 않은 복귀(제어 센터를 내림 등)에도 받아 둔 값으로 다시 봅니다 — 백그라운드 새로 고침이 새 정책을 받았거나 7일이 지났을 수 있어서(2026-12-02).
             else if new == .active { applyVersionPolicy() }
             // 백그라운드로 갈 때마다 다음 새로 고침을 예약해 둡니다(iOS 가 정한 때에 깨웁니다).

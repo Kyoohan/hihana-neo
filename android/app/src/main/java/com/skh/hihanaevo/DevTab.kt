@@ -27,7 +27,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
+import androidx.glance.appwidget.updateAll
 import com.skh.hihanaevo.ui.OneUi
+import com.skh.hihanaevo.ui.OneUiChip
+import com.skh.hihanaevo.ui.OneUiChipStrip
 import com.skh.hihanaevo.ui.OneUiDialog
 import com.skh.hihanaevo.ui.OneUiDialogButton
 import com.skh.hihanaevo.ui.OneUiDivider
@@ -200,6 +206,62 @@ fun DevTab(
         }
         Spacer(Modifier.height(16.dp))
 
+        // 시험 데모 — 실제 시험 기간을 기다리지 않고 홈 시험 카드·시험 날 일과를 오늘 기준 지어낸 시험으로(앱을 끄면 저절로 꺼짐).
+        OneUiSectionTitle("시험 데모")
+        fun applyExamDemo(scenario: ExamDemo.Scenario?, clock: java.time.LocalTime?) {
+            ExamDemo.set(scenario, clock)
+            scope.launch {
+                runCatching { ExamSchedule.refresh(context) }
+                ExamSchedule.redraw()
+                runCatching { com.skh.hihanaevo.widget.HiHanaEvoWidget().updateAll(context) }
+                runCatching { LiveActivity.update(context) }
+            }
+        }
+        OneUiGroupColumn {
+            val current = ExamDemo.scenario
+            OneUiListItem(
+                title = "끄기 (실제 시험)",
+                subtitle = "받아 둔 고사장·학사 달력 그대로",
+                trailing = { if (current == null) Icon(Icons.Default.Check, contentDescription = "선택됨") },
+                onClick = { applyExamDemo(null, null) },
+            )
+            ExamDemo.Scenario.entries.forEach { scenario ->
+                OneUiDivider()
+                OneUiListItem(
+                    title = scenario.title,
+                    subtitle = scenario.subtitle,
+                    trailing = { if (current == scenario) Icon(Icons.Default.Check, contentDescription = "선택됨") },
+                    onClick = { applyExamDemo(scenario, ExamDemo.clock) },
+                )
+            }
+            if (current != null) {
+                OneUiDivider()
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    Text("데모 시각", style = MaterialTheme.typography.labelLarge, color = onPageVariantColor())
+                    Spacer(Modifier.height(8.dp))
+                    // 시험 날 하루의 모양이 바뀌는 때 — 입실 전, 2교시 중, 시험이 다 끝난 뒤, 전날 저녁(18시 이후 '내일 시험').
+                    OneUiChipStrip {
+                        listOf<Pair<String, java.time.LocalTime?>>(
+                            "실제 시각" to null,
+                            "7:40" to java.time.LocalTime.of(7, 40),
+                            "9:50" to java.time.LocalTime.of(9, 50),
+                            "14:00" to java.time.LocalTime.of(14, 0),
+                            "19:00" to java.time.LocalTime.of(19, 0),
+                        ).forEach { (label, time) ->
+                            OneUiChip(selected = ExamDemo.clock == time, onClick = { applyExamDemo(current, time) }, label = label)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "고른 시각은 홈(시험 카드·'지금')과 타임라인에 함께 적용됩니다. 위젯·Now Bar 는 실제 시각. 신청 화면의 시험 기간 시간도 바뀌니 확인 뒤 꺼 주세요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = onPageVariantColor(),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+
         OneUiSectionTitle("실시간 일정")
         var liveTempUntil by remember { mutableStateOf(LiveActivity.tempUntil(context)) }
         OneUiGroupColumn {
@@ -250,7 +312,7 @@ fun DevTab(
             OneUiDivider()
             OneUiListItem(
                 title = "개발 빌드 서버 확인",
-                subtitle = "설치된 빌드 ${BuildConfig.DEV_BUILD} 과 dev-build 에 올라간 빌드 번호·변경 사항",
+                subtitle = "설치된 빌드 ${BuildConfig.DEV_BUILD} 과 개발 빌드 서버에 올라간 빌드 번호·변경 사항",
                 onClick = { scope.launch { devNotice = "개발 빌드" to DevChecks.devBuild() } },
             )
             OneUiDivider()

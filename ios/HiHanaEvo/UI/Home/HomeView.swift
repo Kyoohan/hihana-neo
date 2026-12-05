@@ -21,20 +21,27 @@ struct HomeView: View {
         let gap: CGFloat = 12
         let briefBeforeNoon = now.minutesOfDay < 12 * 60 + 10
         let brief = model.brief.current.flatMap { $0.date == today ? $0 : nil }
-        let briefTop = briefBeforeNoon || !briefSeen
+        // 시험 날(전날 18시부터)엔 브리핑 자리에 시험 카드 — 시험 카드가 뜨는 동안엔 오후에도 맨 위(2026-12-05 요청, 안드로이드와 같게).
+        let exam = model.examCard(now: now)
+        let briefTop = exam != nil || briefBeforeNoon || !briefSeen
+        // 사이드로딩 서명이 사흘 안에 만료되면 맨 위(브리핑·시험 카드보다 위)에 한 줄.
+        let signDays = SignExpiry.daysLeft(now: now).flatMap { (0...3).contains($0) ? $0 : nil }
         ScrollView {
             // 안드로이드 홈과 같은 순서, 구역 제목 없이: 데일리 브리핑(아직 안 봤거나 오전이면 맨 위) → 지금 → 게시판·급식 |
             // 클래스룸·오늘 일정(시간에 따라 위아래가 바뀜) → 날씨·시험까지 → 데일리 브리핑(이미 봤고 오후면 맨 아래).
             if wide {
                 // 넓은 화면(아이패드) — 왼쪽 줄은 브리핑·지금·날씨·시험, 오른쪽은 두 기둥.
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(alignment: .leading, spacing: gap) {
-                        if briefTop { dailyBrief(brief, startExpanded: briefBeforeNoon && !briefSeen) }
-                        BentoHome(parts: [.now, .bottom], onOpenWeather: { model.nav.open(.weather(until: nil)) })
-                        if !briefTop { dailyBrief(brief, startExpanded: false) }
+                VStack(alignment: .leading, spacing: gap) {
+                    if let signDays { SignExpiryBanner(days: signDays) }
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: gap) {
+                            if briefTop { briefSlot(exam, brief, startExpanded: briefBeforeNoon && !briefSeen) }
+                            BentoHome(parts: [.now, .bottom], onOpenWeather: { model.nav.open(.weather(until: nil)) })
+                            if !briefTop { briefSlot(exam, brief, startExpanded: false) }
+                        }
+                        .frame(minWidth: 320, idealWidth: 460, maxWidth: 460)
+                        BentoHome(parts: [.columns], onOpenWeather: {})
                     }
-                    .frame(minWidth: 320, idealWidth: 460, maxWidth: 460)
-                    BentoHome(parts: [.columns], onOpenWeather: {})
                 }
                 .frame(maxWidth: 1180)
                 .frame(maxWidth: .infinity)
@@ -43,9 +50,10 @@ struct HomeView: View {
                 .padding(.bottom, 24)
             } else {
                 VStack(alignment: .leading, spacing: gap) {
-                    if briefTop { dailyBrief(brief, startExpanded: briefBeforeNoon && !briefSeen) }
+                    if let signDays { SignExpiryBanner(days: signDays) }
+                    if briefTop { briefSlot(exam, brief, startExpanded: briefBeforeNoon && !briefSeen) }
                     BentoHome(onOpenWeather: { model.nav.open(.weather(until: nil)) })
-                    if !briefTop { dailyBrief(brief, startExpanded: false) }
+                    if !briefTop { briefSlot(exam, brief, startExpanded: false) }
                 }
                 .padding(.horizontal, OneUi.pagePadding)
                 .padding(.top, 4)
@@ -79,6 +87,17 @@ struct HomeView: View {
             if let at = model.lastSyncAt { s += " · " + (at.localDate == model.today ? at.hm : "\(at.localDate.month)/\(at.localDate.day) \(at.hm)") + " 동기화" }
         }
         return s
+    }
+
+    /// 브리핑 자리 — 시험 카드가 있으면 그것(브리핑은 빼고), 없으면 데일리 브리핑.
+    @ViewBuilder
+    private func briefSlot(_ exam: AppModel.ExamCard?, _ brief: MorningBrief.Brief?, startExpanded: Bool) -> some View {
+        if let exam {
+            ExamTodayCard(card: exam, now: model.now, needsPin: model.examNeedsPin, loading: model.examSeatsLoading,
+                          onPin: { model.nav.present(ExamPinSheet()) })
+        } else {
+            dailyBrief(brief, startExpanded: startExpanded)
+        }
     }
 
     @ViewBuilder
@@ -167,7 +186,7 @@ private struct BentoHome: View {
             if parts.contains(.bottom) {
                 HStack(alignment: .top, spacing: 12) {
                     WeatherTile(action: onOpenWeather)
-                    ExamTile(exam: examDday(model.schedule, today: today))
+                    ExamTile(exam: examDday(model.schedule, today: today, grade: Prefs.shared.studentGrade))
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -185,6 +204,7 @@ private struct BentoHome: View {
         case .lesson(let p, _): "\(p)교시"
         case .study(let slot, _): slot.name
         case .outing(let o): o.overnight ? "외박" : "외출"
+        case .exam(let e): "\(e.period)교시"
         case .gap, .blank: "다음까지"
         }
     }

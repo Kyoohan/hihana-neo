@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 상벌점 — 위에서 학교·생활관을 고르고(세그먼트), 지금 누계와 학년별 기록. 안드로이드 PenaltyScreen 과 같은 내용.
-/// 포털이 본인확인번호를 요구하면 그 자리에 6자리 입력 칸을 띄웁니다(번호는 저장하지 않음).
+/// 포털이 본인확인번호를 요구하면 그 자리에 6자리 입력 칸을 띄웁니다(맞은 번호는 PortalPin 이 기억해 다음부터 한 번 대신 넣음).
 struct PenaltyView: View {
     @State private var board: PenaltyBoard = .school
     @State private var records: [PenaltyBoard: PenaltyRecord] = [:]
@@ -50,29 +50,16 @@ struct PenaltyView: View {
     private var pinSection: some View {
         Section {
             // 6자리를 다 치면 바로 확인합니다(iOS 잠금 화면·은행 앱 PIN 처럼) — 목록 줄로 둔 '확인' 단추는 입력 칸처럼 보여 뺐습니다.
-            HStack {
-                SecureField("숫자 6자리", text: $pin)
-                    .keyboardType(.numberPad)
-                    .focused($pinFocused)
-                    .onChange(of: pin) { _, v in
-                        // 확인하는 동안 들어온 입력은 버립니다 — 칸을 잠그면 키패드가 내려가 다시 치려면 칸을 또 눌러야 했습니다.
-                        if verifying, !v.isEmpty { pin = ""; return }
-                        let digits = String(v.filter(\.isNumber).prefix(6))
-                        if digits != v { pin = digits }
-                        // 사용자가 다시 칠 때만 지웁니다 — 틀려서 칸을 비울 때(pin = "")도 여기로 와, 방금 띄운 '틀렸다' 문구를 곧바로 지웠습니다.
-                        if !digits.isEmpty { pinError = nil }
-                        if digits.count == 6 { submit() }
-                    }
-                if verifying { ProgressView() }
-            }
-            .materialRow()
+            // 입력 칸은 개별 공지(고사장)와 같이 쓰는 PinEntryField.
+            PinEntryField(pin: $pin, error: $pinError, verifying: verifying, focused: $pinFocused, onComplete: submit)
+                .materialRow()
         } header: {
             Text("본인확인번호")
         } footer: {
             if let pinError {
                 Text(pinError).foregroundStyle(Self.red)
             } else {
-                Text("포털이 상벌점을 보여 주기 전에 본인확인번호 6자리를 한 번 더 묻습니다. 6자리를 다 넣으면 바로 확인하고, 번호는 앱에 저장하지 않습니다.")
+                Text("포털이 상벌점을 보여 주기 전에 본인확인번호 6자리를 한 번 더 묻습니다. 6자리를 다 넣으면 바로 확인하고, 맞은 번호는 비밀번호처럼 이 기기에 암호화해 두고, 다음부터 자동으로 넣습니다.")
             }
         }
         .onAppear { pinFocused = true }
@@ -126,7 +113,8 @@ struct PenaltyView: View {
         error = nil
         defer { loading = false }
         do {
-            guard try await PenaltyAPI.pinVerified() else { needPin = true; return }
+            // 본인확인이 풀려 있으면 기억한 번호로 한 번만 대신 넣어 봅니다(안 되면 입력 칸).
+            if try await !PenaltyAPI.pinVerified(), !(await PenaltyAPI.autoVerify()) { needPin = true; return }
             records[board] = try await PenaltyAPI.fetch(board)
             needPin = false
         } catch is PenaltyAPI.PinRequired {

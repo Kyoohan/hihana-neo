@@ -70,7 +70,8 @@ internal object LiveDay {
         while (i < blocks.size) {
             val b = blocks[i]
             val kind = b.kind as? BlockKind.LessonKind
-            if (kind == null || kind.lesson.isFree) { out += LiveSeg(b, b); i++; continue }
+            // 시험 날 교시(시험·자습)는 묶지 않습니다 — "1–4교시 수업 중"이 되면 안 됩니다.
+            if (kind == null || kind.lesson.isFree || kind.lesson.exam != null) { out += LiveSeg(b, b); i++; continue }
             var last = b
             var lastPeriod = kind.period
             var j = i

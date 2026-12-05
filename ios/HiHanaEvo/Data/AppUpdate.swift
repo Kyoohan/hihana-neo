@@ -21,7 +21,7 @@ struct AppUpdate: Equatable {
 @Observable
 final class AppUpdater {
     static let shared = AppUpdater()
-    /// 릴리스 목록(최근 것부터). 알파 빌드는 BuildExtras.releasesURL(알파 업데이트 서버의 /releases).
+    /// 릴리스 목록(최근 것부터). 빌드마다 덧붙는 기능이 다른 목록 주소를 채울 수 있습니다.
     private static let listURL = URL(string: "https://api.github.com/repos/Kyoohan/hihana-neo/releases?per_page=20")!
     /// SideStore 소스 — 공개 저장소에 둔 앱 목록(버전·IPA 주소). 한 번 추가하면 SideStore 가 알아서 새 버전을 보여 줍니다.
     static let sourceURL = URL(string: "https://raw.githubusercontent.com/Kyoohan/hihana-neo/main/ios/source.json")!
