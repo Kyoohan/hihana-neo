@@ -3,7 +3,8 @@
 </p>
 
 <p align="center">
-  <img src=".github/assets/icon.png" alt="HiHana Evo 앱 아이콘" width="96">
+  <img src=".github/assets/icon.png" alt="HiHana Evo 앱 아이콘" width="96">&nbsp;&nbsp;
+  <img src=".github/assets/version.png" alt="버전 16 로고" width="96">
 </p>
 
 <h1 align="center">HiHana Evo</h1>
