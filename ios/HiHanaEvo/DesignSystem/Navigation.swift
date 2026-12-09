@@ -3,7 +3,7 @@ import Observation
 
 /// 탭 — 아이폰은 아래 탭 바의 홈 · 타임라인 · 전체. 아이패드는 사이드바에 갈 곳을 모두 두고, 목록 화면은 목록 | 본문 두 칸으로.
 enum AppTab: String, Hashable, CaseIterable {
-    case home, timeline, all, meal, board, academic, timetable, classroom, apply, alim, weather, settings, search
+    case home, timeline, all, meal, board, academic, timetable, classroom, apply, alim, weather, penalty, hanaNews, settings, search
 
     var label: String {
         switch self {
@@ -18,6 +18,8 @@ enum AppTab: String, Hashable, CaseIterable {
         case .apply: "신청·내역"
         case .alim: "알리미"
         case .weather: "날씨"
+        case .penalty: "상벌점"
+        case .hanaNews: "하나뉴스"
         case .search: "통합 검색"
         case .settings: "설정"
         }
@@ -36,6 +38,8 @@ enum AppTab: String, Hashable, CaseIterable {
         case .apply: "list.clipboard"
         case .alim: "tray"
         case .weather: "cloud.sun"
+        case .penalty: "rosette"
+        case .hanaNews: "text.below.photo"
         case .search: "sparkle.magnifyingglass"
         case .settings: "gearshape"
         }
@@ -55,6 +59,8 @@ enum AppTab: String, Hashable, CaseIterable {
         case .apply: "list.clipboard.fill"
         case .alim: "tray.fill"
         case .weather: "cloud.sun.fill"
+        case .penalty: "rosette"
+        case .hanaNews: "text.below.photo.fill"
         case .search: "sparkle.magnifyingglass"
         case .settings: "gearshape.fill"
         }
@@ -73,6 +79,9 @@ enum AppTab: String, Hashable, CaseIterable {
         case .apply: .indigo
         case .alim: .pink
         case .weather: .cyan
+        // 아이폰 '전체' 칸(AllGridView)과 같은 색.
+        case .penalty: Color(argb: 0xFFE0883A)
+        case .hanaNews: Color(argb: 0xFFD8629A)
         case .search: .purple
         }
     }
@@ -90,6 +99,8 @@ enum AppTab: String, Hashable, CaseIterable {
         case .apply: .apply
         case .alim: .alim
         case .weather: .weather(until: nil)
+        case .penalty: .penalty
+        case .hanaNews: .hanaNews
         case .search: .search
         case .settings: .settings(nil)
         }
@@ -136,6 +147,8 @@ enum AppTab: String, Hashable, CaseIterable {
         case .apply, .history, .seats, .quickApply, .classroomStatus, .midnight, .classroomApply, .midnightSession: .apply
         case .alim: .alim
         case .weather(nil): .weather
+        case .penalty: .penalty
+        case .hanaNews, .hanaNewsPost: .hanaNews
         case .search: .search
         case .settings, .about, .changelog, .privacy, .licenses, .legal: .settings
         default: nil
@@ -165,8 +178,9 @@ final class Navigator {
     private(set) var sectionNarrow = false
     var sheet: SheetItem?
 
-    /// 아이패드 사이드바에 나열하는 곳(순서대로).
-    static let sidebar: [AppTab] = [.home, .timeline, .academic, .board, .apply, .classroom, .timetable, .meal, .alim, .weather, .settings]
+    /// 아이패드 사이드바에 나열하는 곳(순서대로). 상벌점·하나뉴스(2026-12-06)는 아이폰 '전체' 격자와 같은 순서로 날씨 다음에 —
+    /// 아이폰은 '전체' 칸으로, 아이패드는 '전체' 대신 이 사이드바로 가므로 여기에 없으면 하나뉴스는 갈 길이 없었습니다.
+    static let sidebar: [AppTab] = [.home, .timeline, .academic, .board, .apply, .classroom, .timetable, .meal, .alim, .weather, .penalty, .hanaNews, .settings]
 
     /// 아이패드에서 지금 보이는 곳.
     private var pane: AppTab? { isPad && tab != .all ? tab : nil }

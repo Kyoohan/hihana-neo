@@ -309,6 +309,8 @@ struct MidnightView: View {
             }
             .font(.caption).foregroundStyle(.secondary)
         }
+        // 카드를 화면 폭에 맞춰 — 내용 폭만큼만 차지해 아이패드에서 위 '오늘의 신청' 카드보다 좁게 떠 있었습니다(2026-12-08 사용자 제보).
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
@@ -332,7 +334,7 @@ private enum MidnightColors {
     static func takenText(_ dark: Bool) -> Color { dark ? Color(argb: 0xFFB0B4B8) : Color(argb: 0xFF6B7280) }
 }
 
-/// 좌석 배치 — 사이트와 같게: 11·15석이면 앞쪽 1~7번 묶음 + 뒤쪽 2×2 섬([9,8/10,11], [13,12/14,15]), 그 외 5열 격자.
+/// 좌석 배치 — 사이트와 같게: 11·15석이면 앞쪽 1~7번 묶음 + 뒤쪽 2×2 섬([9,8/10,11], [13,12/14,15]), 그 외는 폭에 맞춘 격자.
 private struct MidnightSeatLayout: View {
     let seats: [MidnightSeat]
     let onSeat: (MidnightSeat) -> Void
@@ -349,11 +351,10 @@ private struct MidnightSeatLayout: View {
                 }
             }
         } else {
-            let sorted = seats.sorted { $0.number < $1.number }
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(stride(from: 0, to: sorted.count, by: 5)), id: \.self) { i in
-                    HStack(spacing: 8) { ForEach(sorted[i..<min(i + 5, sorted.count)], id: \.number) { cell($0) } }
-                }
+            // 자리 묶음이 없는 층은 폭이 닿는 만큼 한 줄에 — 예전엔 5열 고정이라 아이패드에서 오른쪽이 비고 7석도 두 줄이었습니다(2026-12-08).
+            // 칸 크기는 섬 배치와 같은 60pt. 아이폰 18 Pro 폭(402pt)에선 지금처럼 5열, 더 좁은 폰은 4열(예전엔 5칸이 폭을 넘쳤음).
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 60, maximum: 60), spacing: 8)], alignment: .leading, spacing: 8) {
+                ForEach(seats.sorted { $0.number < $1.number }, id: \.number) { cell($0) }
             }
         }
     }

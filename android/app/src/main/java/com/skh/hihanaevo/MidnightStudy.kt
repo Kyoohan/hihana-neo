@@ -18,6 +18,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -786,8 +788,9 @@ private fun LegendDot(color: Color, label: String) {
 
 /**
  * 좌석 배치 — 사이트와 같게: 좌석이 11·15석이면 앞쪽 1~7번 한 줄 묶음 + 뒤쪽 2×2 "섬"([9,8/10,11], [13,12/14,15]),
- * 그 외 층은 5열 격자.
+ * 그 외 층은 폭에 맞춰 줄을 바꾸는 격자.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MidnightSeatLayout(seats: List<MidnightSeat>, onSeat: (MidnightSeat) -> Unit) {
     val byNumber = seats.associateBy { it.number }
@@ -808,10 +811,9 @@ private fun MidnightSeatLayout(seats: List<MidnightSeat>, onSeat: (MidnightSeat)
         ) { content() }
     }
     if (!pod) {
-        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            seats.sortedBy { it.number }.chunked(5).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(gap)) { row.forEach { MidnightSeatCell(it, cell, onSeat) } }
-            }
+        // 폭이 닿는 만큼 한 줄에 — 예전엔 5열 고정이라 태블릿에서 오른쪽이 비고 7석도 두 줄이었습니다(2026-12-08 사용자 제보, 아이패드와 같게).
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+            seats.sortedBy { it.number }.forEach { MidnightSeatCell(it, cell, onSeat) }
         }
         return
     }

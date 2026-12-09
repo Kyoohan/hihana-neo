@@ -959,6 +959,15 @@ private fun wrapBody(html: String, textColor: Int, linkColor: Int, dark: Boolean
     for (var i = 0; i < ps.length && blank(ps[i]); i++) ps[i].remove();
     for (var j = ps.length - 1; j >= i && blank(ps[j]); j--) ps[j].remove();
 
+    // 편집기가 박아 넣은 좁은 줄 높이(예: 줄 1.5rem 에 20pt 제목)는 글자가 줄 위아래로 넘쳐, 본문 첫 줄이면 윗부분이 카드 위에서
+    // 잘립니다(2026-12-06 '동계방학 중 시설공사 안내'). 줄 높이가 글자 크기의 1.2배보다 좁은 칸만 1.4배로 넓힙니다 — 넉넉하게
+    // 잡힌 줄 간격은 글쓴이 뜻대로 둡니다. 'normal' 은 숫자가 아니라 건너뜁니다.
+    c.querySelectorAll('*').forEach(function (el) {
+      var cs = getComputedStyle(el);
+      var fs = parseFloat(cs.fontSize), lh = parseFloat(cs.lineHeight);
+      if (fs > 0 && !isNaN(lh) && lh < fs * 1.2) el.style.setProperty('line-height', '1.4', 'important');
+    });
+
     // 다크 테마: 편집기가 박아 넣은 색(검은 글자, 흰·회색 칸 바탕, 검은 테두리)만 골라 어두운 바탕에 맞게 바꿉니다.
     // 빨강·파랑 같은 강조색 글자는 밝기가 충분하면 그대로 둡니다.
     if ($dark) {

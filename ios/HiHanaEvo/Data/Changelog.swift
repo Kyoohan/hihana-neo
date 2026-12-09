@@ -4,6 +4,11 @@ import Foundation
 struct ChangelogEntry { let version: String; let items: [String] }
 
 let changelog: [ChangelogEntry] = [
+    ChangelogEntry(version: "16.2", items: [
+        "심야면학 좌석: 자리 묶음이 없는 층은 화면 폭만큼 한 줄에, 좌석 카드도 화면 폭으로 — 아이패드에서 오른쪽이 비지 않게",
+        "아이패드 사이드바에 상벌점·하나뉴스",
+        "사이드로딩 서명 만료: SideStore에서 새로 고친 뒤에도 SideStore와 같은 만료일 (전엔 처음 설치한 날 기준)",
+    ]),
     ChangelogEntry(version: "16.1", items: [
         "시험 기간: 시험 날엔 타임라인·위젯 일과를 1~4교시 시험·자습과 면학 1타임 A·B·C로 바꿈",
         "시험 기간: 개별 공지에서 내 고사장을 받아 교시마다 과목·고사실 표시",
