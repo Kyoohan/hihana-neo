@@ -3,7 +3,9 @@ import Foundation
 /*
  * 개별 공지의 내 고사장·과목 — 포털 '개별 공지'(privacy)에서 읽기만 합니다(2026-12-05).
  *   목록 POST /main/privacy/privacy-sch-list.json {pageSize=20, cp=1} → paging.result[] {prv_idx, prv_title, inputdate}
- *   상세 POST /main/privacy/privacy-sch-detail.json {prvIdx, viewYn=N} → data.targetVoList[0].contVoList[] {pct_title, pct_cont}
+ *   상세 POST /main/privacy/privacy-sch-detail.json {prvIdx, viewYn=N} → data.targetVoList[].contVoList[] {pct_title, pct_cont}
+ *        targetVoList 에는 그 글의 학생 전원(2026-12-12 기말 글: 408명)이 들어옵니다 — [0] 을 쓰던 때 다른 학생의 고사장을 띄웠음
+ *        (사용자 제보). mem_id 가 로그인 아이디와 같은 대상만 내 것으로 씁니다([mine]). 다른 학생 것은 저장·기록하지 않습니다.
  *        viewYn=N 이면 조회수가 오르지 않습니다.
  * 포털 화면은 글을 열 때 본인확인번호(6자리)를 묻고 POST /main/login/auth/verifyPin {memPinNum, newEnv=false}(authPurpose 없음)로 확인합니다.
  * 서버가 상세 조회에 확인을 강제하는지는 모릅니다 — 먼저 그냥 상세를 부르고, 401·result≠success·targetVoList 없음이면 본인확인이 필요한
@@ -57,11 +59,33 @@ enum ExamSeatsAPI {
                         room: room.isEmpty || room == "0" ? nil : room, subject: subject)
     }
 
-    /// 상세 응답 → 내 시험. targetVoList 가 없으면 nil(본인확인이 필요한 것으로 봄). 내용이 비어 있으면(재시험 글 등) 빈 목록.
-    static func parseDetail(_ json: [String: Any], posted: LocalDate) -> [ExamSeat]? {
-        guard let target = json.dict("data")?.array("targetVoList") ?? json.array("targetVoList") else { return nil }
-        let conts = target.first?.array("contVoList") ?? []
-        return conts.compactMap { $0.str("pct_cont").flatMap { parseLine($0, posted: posted) } }
+    /// 상세 응답 읽기 — 상세 모양이 아님(본인확인 필요로 봄), 내 줄이 없음, 내 시험.
+    enum Detail: Equatable { case notDetail, notMine, seats([ExamSeat]) }
+
+    /// 상세 응답 → 내 시험. targetVoList 가 없거나 비면 notDetail(본인확인이 필요한 것으로 봄). 로그인 아이디가 든 대상이 없으면
+    /// notMine — 다른 학생 것은 절대 쓰지 않습니다. 내 대상의 내용이 비어 있으면(재시험 글 등) 빈 목록.
+    static func parseDetail(_ json: [String: Any], posted: LocalDate, memId: String?) -> Detail {
+        guard let targets = json.dict("data")?.array("targetVoList") ?? json.array("targetVoList"), !targets.isEmpty else { return .notDetail }
+        guard let target = mine(targets, memId: memId) else { return .notMine }
+        let conts = target.array("contVoList") ?? []
+        return .seats(conts.compactMap { $0.str("pct_cont").flatMap { parseLine($0, posted: posted) } })
+    }
+
+    /// 대상 목록에서 내 것 — 글자·숫자 칸(안쪽 객체 포함, 배열 제외) 중 하나가 로그인 아이디와 같은 대상(대소문자 무시).
+    /// 대상이 하나뿐이어도 아이디가 맞아야 씁니다. 아이디가 없거나 맞는 대상이 없으면 nil. 안드로이드 ExamNoticeParser.mine 과 같음.
+    static func mine(_ targets: [[String: Any]], memId: String?) -> [String: Any]? {
+        guard let id = memId?.trimmingCharacters(in: .whitespaces), !id.isEmpty else { return nil }
+        func holds(_ o: [String: Any]) -> Bool {
+            o.values.contains { v in
+                switch v {
+                case let s as String: return s.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(id) == .orderedSame
+                case let n as NSNumber: return n.stringValue == id
+                case let d as [String: Any]: return holds(d)
+                default: return false
+                }
+            }
+        }
+        return targets.first(where: holds)
     }
 
     /// 여러 글을 합칩니다 — 같은 날·같은 교시는 [lists] 의 앞(더 최근 글)이 이깁니다.
@@ -84,12 +108,14 @@ enum ExamSeatsAPI {
         let list = try await PortalClient.shared.authenticatedJSON(listPath, params: [("pageSize", "20"), ("cp", "1")],
                                                                     isValid: { $0.dict("paging")?["result"] != nil })
         let posts = Array(pickPosts(list.dict("paging")?.array("result") ?? [], today: today).prefix(maxPosts))
+        let memId = Credentials.memId
         var lists: [[ExamSeat]] = []
-        for post in posts { lists.append(try await detail(post)) }
+        // 내 줄이 없는 글은 건너뜁니다 — 다른 학생 것을 채워 넣지 않게. 어디에도 없으면 빈 목록(고사장 공지 전처럼 교시 시각만).
+        for post in posts { if let seats = try await detail(post, memId: memId) { lists.append(seats) } }
         return merge(lists)
     }
 
-    private static func detail(_ post: Post) async throws -> [ExamSeat] {
+    private static func detail(_ post: Post, memId: String?) async throws -> [ExamSeat]? {
         func once() async throws -> RawResponse {
             try await PortalClient.shared.authenticatedRaw(detailPath, params: [("prvIdx", post.idx), ("viewYn", "N")], method: "POST")
         }
@@ -105,8 +131,11 @@ enum ExamSeatsAPI {
             json = again
         }
         if let r = json.str("result"), r != "success" { throw PinRequired() }
-        guard let seats = parseDetail(json, posted: post.posted) else { throw PinRequired() }
-        return seats
+        switch parseDetail(json, posted: post.posted, memId: memId) {
+        case .notDetail: throw PinRequired()
+        case .notMine: return nil
+        case .seats(let seats): return seats
+        }
     }
 
     /// 본인확인 — 맞으면 nil, 틀리면 포털 문구. 개별 공지는 authPurpose 없이(포털 화면과 같게). 맞은 번호는 PortalPin 이 기억합니다.

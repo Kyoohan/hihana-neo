@@ -430,6 +430,28 @@ private struct HTMLBodyView: UIViewRepresentable {
             var ps = Array.prototype.slice.call(c.querySelectorAll('p'));
             for (var i = 0; i < ps.length && blank(ps[i]); i++) ps[i].remove();
             for (var j = ps.length - 1; j >= i && blank(ps[j]); j--) ps[j].remove();
+            // 편집기가 박아 넣은 좁은 줄 높이는 글자가 줄 위아래로 넘쳐 첫 줄 윗부분이 잘립니다 — 글자 크기의 1.2배보다 좁은 칸만 1.4배로(안드로이드와 같음).
+            c.querySelectorAll('*').forEach(function (el) {
+              var cs = getComputedStyle(el);
+              var fs = parseFloat(cs.fontSize), lh = parseFloat(cs.lineHeight);
+              if (fs > 0 && !isNaN(lh) && lh < fs * 1.2) el.style.setProperty('line-height', '1.4', 'important');
+            });
+            // 한글 편집기의 내어쓰기(왼쪽 여백 + 음수 첫 줄 들여쓰기)는 위 CSS 가 여백만 걷어 내 첫 줄 앞 글자가 왼쪽 밖으로 잘립니다.
+            // 들여쓰기가 음수인 블록에 그만큼 왼쪽 안쪽 여백을 줍니다. 부모와 같은 값(물려받은 들여쓰기)은 건너뜀. 음수 바깥 여백은 0 으로.
+            function indentPx(el, cs) {
+              var v = cs.textIndent;
+              return /%$/.test(v) ? parseFloat(v) / 100 * el.clientWidth : parseFloat(v);
+            }
+            c.querySelectorAll('*').forEach(function (el) {
+              var cs = getComputedStyle(el);
+              if (parseFloat(cs.marginLeft) < 0) el.style.setProperty('margin-left', '0', 'important');
+              if (cs.display === 'inline' || cs.display === 'contents') return;
+              var ti = indentPx(el, cs);
+              if (!(ti < 0)) return;
+              var parent = el.parentElement;
+              if (parent !== c && indentPx(parent, getComputedStyle(parent)) === ti) return;
+              el.style.setProperty('padding-left', (parseFloat(cs.paddingLeft) - ti) + 'px', 'important');
+            });
             if (\(dark ? "true" : "false")) {
               c.querySelectorAll('img').forEach(function (img) { img.style.setProperty('background-color', '#fff', 'important'); });
               var TEXT = '\(css(text))';

@@ -25,7 +25,9 @@ import java.time.LocalTime
  * 시험 날 = 학사 달력([SemesterCalendar])의 내 학년 시험 기간에 든 평일, 또는 개별 공지에서 받은 내 시험이 있는 날.
  * 내 시험(날짜·교시·고사실·과목)은 포털 '개별 공지'의 고사장 글에서 읽기만 합니다(조회 전용, 조회수도 올리지 않음):
  *   목록 POST /main/privacy/privacy-sch-list.json   pageSize=20, cp=1 → paging.result[] {prv_idx, prv_title, inputdate}
- *   상세 POST /main/privacy/privacy-sch-detail.json prvIdx, viewYn=N → data.targetVoList[0].contVoList[] {pct_title, pct_cont}
+ *   상세 POST /main/privacy/privacy-sch-detail.json prvIdx, viewYn=N → data.targetVoList[].contVoList[] {pct_title, pct_cont}
+ *   targetVoList 에는 그 글의 다른 학생들도 들어올 수 있습니다 — 2026-12-12 앱이 [0] 을 그대로 써 다른 학생의 고사장(1교시
+ *   지구시스템과학 B401)을 띄운 사용자 제보. 로그인 아이디가 든 대상만 내 것으로 씁니다([ExamNoticeParser.mine]).
  *   pct_cont 예: "10/12(월) /3교시 /A302고사실 /과목이름" (빈 칸은 "0")
  * 포털 화면은 글을 열 때 본인확인번호를 묻습니다(authPurpose 없는 verifyPin). 서버가 상세 조회에 그 확인을 강제하는지는 확인하지
  * 못해서, 먼저 그냥 부르고 실패하면 '본인확인 필요'로 두었다가 카드의 단추로 번호를 받아 확인한 뒤 다시 부릅니다. 맞은 번호는 PortalPin 이 기억해 다음부터 한 번 대신 넣습니다.
@@ -94,21 +96,55 @@ internal object ExamNoticeParser {
         return ExamSeat(date, period, room, subject)
     }
 
+    /** 상세 응답 읽기 — 상세 모양이 아님(본인확인 필요로 봄), 내 줄이 없음, 내 시험. */
+    sealed class Detail {
+        data object NotDetail : Detail()
+        data object NotMine : Detail()
+        data class Seats(val seats: List<ExamSeat>) : Detail()
+    }
+
     /**
-     * 상세 응답 → 내 시험들. 상세 모양이 아니면(result 가 success 가 아니거나 targetVoList 가 없거나 비었으면) null —
-     * 부르는 쪽이 '본인확인 필요'로 봅니다. 내용이 비어 있으면(재시험 글) 빈 목록.
+     * 상세 응답 → 내 시험들. 상세 모양이 아니면(result 가 success 가 아니거나 targetVoList 가 없거나 비었으면) [Detail.NotDetail] —
+     * 부르는 쪽이 '본인확인 필요'로 봅니다. 로그인 아이디가 든 대상이 없으면 [Detail.NotMine](다른 학생 것은 절대 쓰지 않음).
+     * 내 대상의 내용이 비어 있으면(재시험 글) 빈 목록.
      */
-    fun parseDetail(json: JSONObject, posted: LocalDate): List<ExamSeat>? {
-        if (json.has("result") && json.optString("result") != "success") return null
-        val targets = json.optJSONObject("data")?.optJSONArray("targetVoList") ?: return null
-        val first = targets.optJSONObject(0) ?: return null
-        val cells = first.optJSONArray("contVoList") ?: return emptyList()
+    fun parseDetail(json: JSONObject, posted: LocalDate, memId: String?): Detail {
+        if (json.has("result") && json.optString("result") != "success") return Detail.NotDetail
+        val targets = json.optJSONObject("data")?.optJSONArray("targetVoList") ?: return Detail.NotDetail
+        if (targets.length() == 0) return Detail.NotDetail
+        val target = mine(targets, memId) ?: return Detail.NotMine
+        val cells = target.optJSONArray("contVoList") ?: return Detail.Seats(emptyList())
         return (0 until cells.length()).flatMap { i ->
             val cell = cells.optJSONObject(i) ?: return@flatMap emptyList()
             val raw = cell.optString("pct_cont").takeIf { it != "null" }.orEmpty()
             // 한 칸에 여러 줄이 올 수도 있어 줄마다 읽습니다(지금 본 것은 한 칸에 한 줄).
             raw.split(Regex("""<br\s*/?>|\n""", RegexOption.IGNORE_CASE)).mapNotNull { parseLine(it, posted) }
+        }.let { Detail.Seats(it) }
+    }
+
+    /**
+     * 대상 목록에서 내 것 — 글자·숫자 칸(안쪽 객체 포함, contVoList 같은 배열은 빼고) 중 하나가 로그인 아이디와 같은 대상.
+     * 대상이 하나뿐이어도 아이디가 맞아야 씁니다(서버가 걸러 준다고 믿지 않음). 아이디가 없거나 맞는 대상이 없으면 null.
+     */
+    fun mine(targets: JSONArray, memId: String?): JSONObject? {
+        val id = memId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return (0 until targets.length()).mapNotNull { targets.optJSONObject(it) }.firstOrNull { holds(it, id) }
+    }
+
+    private fun holds(o: JSONObject, id: String): Boolean = o.keys().asSequence().any { k ->
+        when (val v = o.opt(k)) {
+            is String -> v.trim().equals(id, ignoreCase = true)
+            is Number -> v.toString() == id
+            is JSONObject -> holds(v, id)
+            else -> false
         }
+    }
+
+    /** 로그에 남길 응답 모양 — 대상 수와 첫 대상의 칸 이름만(값은 남기지 않음, 다른 학생 정보라서). */
+    fun shape(json: JSONObject): String {
+        val targets = json.optJSONObject("data")?.optJSONArray("targetVoList") ?: return "targetVoList 없음"
+        val keys = targets.optJSONObject(0)?.keys()?.asSequence()?.toList().orEmpty()
+        return "대상 ${targets.length()}명, 칸 $keys"
     }
 }
 
@@ -127,20 +163,29 @@ internal object ExamNoticeApi {
         )
         val posts = ExamNoticeParser.pick(ExamNoticeParser.posts(list), today, kind).take(MAX_POSTS)
         if (posts.isEmpty()) return@withContext ExamSchedule.Outcome.NoPost
+        val memId = HanaCredentialStore.memId(context)
+        var foundMine = false
         // 같은 날·교시는 최근 글(재시험 공지 등)을 따릅니다.
         val merged = LinkedHashMap<Pair<LocalDate, Int>, ExamSeat>()
         for ((i, post) in posts.withIndex()) {
             val raw = client.authenticatedRaw(context, DETAIL, listOf("prvIdx" to post.idx, "viewYn" to "N"), method = "POST")
             if (raw.code != 401 && raw.body.isBlank()) throw HanaPortalException.Transient("[$DETAIL] HTTP ${raw.code} 빈 응답")
             val json = if (raw.code == 401) null else runCatching { JSONObject(raw.body) }.getOrNull()
-            val seats = json?.let { ExamNoticeParser.parseDetail(it, post.posted) }
-            if (seats == null) {
+            val detail = json?.let { ExamNoticeParser.parseDetail(it, post.posted, memId) } ?: ExamNoticeParser.Detail.NotDetail
+            json?.let { Log.d("ExamSchedule", "고사장 글 ${post.idx}: ${ExamNoticeParser.shape(it)} → ${detail::class.simpleName}") }
+            when (detail) {
                 // 가장 최근 글부터 못 읽으면 본인확인이 필요한 것으로 봅니다. 뒤의 글만 못 읽으면 그 글만 건너뜁니다.
-                if (i == 0) return@withContext ExamSchedule.Outcome.PinRequired
-                continue
+                ExamNoticeParser.Detail.NotDetail -> if (i == 0) return@withContext ExamSchedule.Outcome.PinRequired
+                // 내 줄이 없는 글은 건너뜁니다 — 다른 학생 것을 채워 넣지 않게.
+                ExamNoticeParser.Detail.NotMine -> Unit
+                is ExamNoticeParser.Detail.Seats -> {
+                    foundMine = true
+                    detail.seats.forEach { merged.putIfAbsent(it.date to it.period, it) }
+                }
             }
-            seats.forEach { merged.putIfAbsent(it.date to it.period, it) }
         }
+        // 어느 글에서도 내 줄을 못 찾았으면 '고사장 공지 전'처럼(교시 시각만) — '내 시험 없음'으로 보이지 않게.
+        if (!foundMine) return@withContext ExamSchedule.Outcome.NoPost
         ExamSchedule.Outcome.Loaded(merged.values.sortedWith(compareBy({ it.date }, { it.period })))
     }
 }
@@ -148,8 +193,12 @@ internal object ExamNoticeApi {
 object ExamSchedule {
     private const val TAG = "ExamSchedule"
 
-    /** 받은 내 시험 캐시 — 학생마다 달라 연결 해제·계정 바꾸기 때 함께 지웁니다([HanaAccountReset]). */
-    const val CACHE = "exam_seats"
+    /**
+     * 받은 내 시험 캐시 — 학생마다 달라 연결 해제·계정 바꾸기 때 함께 지웁니다([HanaAccountReset]). v2: 예전 "exam_seats" 에는
+     * 다른 학생의 고사장이 들어 있을 수 있어(2026-12-12) 이름을 바꾸고 [load] 가 예전 것을 지웁니다.
+     */
+    const val CACHE = "exam_seats_v2"
+    const val LEGACY_CACHE = "exam_seats"
 
     /** 개별 공지를 저절로 받는 기간 — 학사 달력 시험 첫날 며칠 전부터 마지막 날까지(그 밖엔 부르지 않음). */
     private const val FETCH_LEAD_DAYS = 21L
@@ -196,8 +245,10 @@ object ExamSchedule {
         return Stored(checked, o.optBoolean("pin", false), seats)
     }
 
-    private suspend fun load(context: Context): Stored =
-        runCatching { PlanStore.cachedJson(context, CACHE)?.value?.let(::decode) }.getOrNull() ?: empty
+    private suspend fun load(context: Context): Stored {
+        runCatching { PlanStore.removeCachedJson(context, LEGACY_CACHE) }
+        return runCatching { PlanStore.cachedJson(context, CACHE)?.value?.let(::decode) }.getOrNull() ?: empty
+    }
 
     private suspend fun save(context: Context, stored: Stored) {
         runCatching { PlanStore.writeCachedJson(context, CACHE, encode(stored)) }.onFailure { Log.w(TAG, "캐시 저장 실패", it) }

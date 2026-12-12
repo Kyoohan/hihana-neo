@@ -167,6 +167,8 @@ final class AppModel {
             alimUnread = alims.filter { !$0.read }.count
             for d in -1...13 { let day = today.adding(days: d); if let m = MealCache.load(day) { mealDays[day.iso] = m } }
             midnight = MidnightSchedule.load()
+            JSONCache.remove(ExamPlan.legacyCacheName)
+            SharedContainer.defaults.removeObject(forKey: "exam_seats.auto_day")
             examSeats = JSONCache.read([ExamSeat].self, ExamPlan.cacheName)?.value
         }
         reloadPlaces()
@@ -498,7 +500,7 @@ final class AppModel {
     /// 본인확인 뒤) 언제나. 본인확인이 필요하면 examNeedsPin 만 켜고 번호는 묻지 않습니다(카드의 단추로).
     func loadExamSeats(force: Bool) async {
         guard !isDemo, hasCredentials, !examSeatsLoading else { return }
-        let dayKey = "exam_seats.auto_day"
+        let dayKey = ExamPlan.autoDayKey
         if !force {
             guard SemesterCalendar.inSeatFetchWindow(today, grade: prefs.studentGrade) else { return }
             if SharedContainer.defaults.string(forKey: dayKey) == today.iso { return }
@@ -834,8 +836,8 @@ final class AppModel {
         // 개별 공지에서 받은 내 고사장도 — 다른 계정으로 바꾸면 이전 학생의 시험이 일과·위젯에 남지 않게.
         examSeats = nil
         examNeedsPin = false
-        SharedContainer.defaults.removeObject(forKey: "exam_seats.auto_day")
-        for name in ["timetable_latest", "places", "academic_schedule_4w", "academic_exams", "academic_alim", ExamPlan.cacheName] { JSONCache.remove(name) }
+        SharedContainer.defaults.removeObject(forKey: ExamPlan.autoDayKey)
+        for name in ["timetable_latest", "places", "academic_schedule_4w", "academic_exams", "academic_alim", ExamPlan.cacheName, ExamPlan.legacyCacheName] { JSONCache.remove(name) }
         for c in BoardCategory.allCases { JSONCache.remove("academic_board_\(c.bmtIdx)") }
         reloadPlaces()
         publishSurfaces()

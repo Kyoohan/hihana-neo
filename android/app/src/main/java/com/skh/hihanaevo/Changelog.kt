@@ -8,6 +8,13 @@ data class ChangelogEntry(val version: String, val items: List<String>)
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        "16.3",
+        listOf(
+            "시험 고사장: 고사장을 불러올 때 내 시험이 아닌 교시·고사실이 들어가던 오류 — 받아 둔 고사장은 지우고 다시 받습니다",
+            "게시글: '가. …'처럼 내어 쓴 문단의 앞 글자가 왼쪽에서 잘리던 문제",
+        ),
+    ),
+    ChangelogEntry(
         "16.2",
         listOf(
             "심야면학 좌석: 자리 묶음이 없는 층은 화면 폭만큼 한 줄에 — 태블릿에서 오른쪽이 비지 않게",

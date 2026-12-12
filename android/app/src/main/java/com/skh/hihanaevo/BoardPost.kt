@@ -968,6 +968,25 @@ private fun wrapBody(html: String, textColor: Int, linkColor: Int, dark: Boolean
       if (fs > 0 && !isNaN(lh) && lh < fs * 1.2) el.style.setProperty('line-height', '1.4', 'important');
     });
 
+    // 한글 편집기에서 붙여 넣은 '가. …'·'- …' 같은 내어쓰기는 왼쪽 여백 + 음수 첫 줄 들여쓰기로 옵니다. 위 CSS 가 왼쪽 여백을
+    // 걷어 내면 음수 들여쓰기만 남아 첫 줄 앞 글자가 카드 왼쪽 밖으로 밀려 잘립니다(2026-12-10 '학생 특강 강연자 및 진행자 모집').
+    // 들여쓰기가 음수인 블록에 그만큼 왼쪽 안쪽 여백을 주어 내어쓰기 모양 그대로 카드 안에 들입니다. 들여쓰기는 자식에게
+    // 물려지므로 부모와 값이 같은 블록은 이미 부모 여백 안이라 건너뜁니다. 음수 왼쪽 바깥 여백은 0 으로.
+    function indentPx(el, cs) {
+      var v = cs.textIndent;
+      return /%$/.test(v) ? parseFloat(v) / 100 * el.clientWidth : parseFloat(v);
+    }
+    c.querySelectorAll('*').forEach(function (el) {
+      var cs = getComputedStyle(el);
+      if (parseFloat(cs.marginLeft) < 0) el.style.setProperty('margin-left', '0', 'important');
+      if (cs.display === 'inline' || cs.display === 'contents') return;
+      var ti = indentPx(el, cs);
+      if (!(ti < 0)) return;
+      var parent = el.parentElement;
+      if (parent !== c && indentPx(parent, getComputedStyle(parent)) === ti) return;
+      el.style.setProperty('padding-left', (parseFloat(cs.paddingLeft) - ti) + 'px', 'important');
+    });
+
     // 다크 테마: 편집기가 박아 넣은 색(검은 글자, 흰·회색 칸 바탕, 검은 테두리)만 골라 어두운 바탕에 맞게 바꿉니다.
     // 빨강·파랑 같은 강조색 글자는 밝기가 충분하면 그대로 둡니다.
     if ($dark) {

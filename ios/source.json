@@ -18,6 +18,15 @@
       "category": "education",
       "versions": [
         {
+          "version": "16.3",
+          "buildVersion": "650",
+          "date": "2026-12-12",
+          "localizedDescription": "• 시험 고사장: 고사장을 불러올 때 내 시험이 아닌 교시·고사실이 들어가던 오류 — 받아 둔 고사장은 지우고 다시 받습니다\n• 게시글: '가. …'처럼 내어 쓴 문단의 앞 글자가 왼쪽에서 잘리던 문제, 본문 첫 줄 윗부분이 잘리던 문제",
+          "downloadURL": "https://github.com/Kyoohan/hihana-neo/releases/download/v16.3/hihana-neo-16.3-ios.ipa",
+          "size": 5689071,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "16.2",
           "buildVersion": "644",
           "date": "2026-12-09",

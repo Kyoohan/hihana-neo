@@ -129,7 +129,11 @@ struct ExamPlan: Equatable {
     /// 개별 공지에서 받은 내 시험 — nil 이면 한 번도 못 받음.
     var seats: [ExamSeat]?
 
-    static let cacheName = "exam_seats"
+    /// v2: 예전 "exam_seats" 에는 다른 학생의 고사장이 들었을 수 있어(2026-12-12) 이름을 바꿈 — 앱이 예전 것을 지웁니다.
+    static let cacheName = "exam_seats_v2"
+    static let legacyCacheName = "exam_seats"
+    /// 하루 한 번 저절로 받은 날 — 캐시와 함께 이름을 바꿔, 고친 판을 설치한 날 바로 다시 받게.
+    static let autoDayKey = "exam_seats_v2.auto_day"
 
     /// 받아 둔 내 시험(캐시)으로 — 위젯·앱이 함께.
     static func load(grade: Int) -> ExamPlan { ExamPlan(grade: grade, seats: JSONCache.read([ExamSeat].self, cacheName)?.value) }

@@ -4,6 +4,10 @@ import Foundation
 struct ChangelogEntry { let version: String; let items: [String] }
 
 let changelog: [ChangelogEntry] = [
+    ChangelogEntry(version: "16.3", items: [
+        "시험 고사장: 고사장을 불러올 때 내 시험이 아닌 교시·고사실이 들어가던 오류 — 받아 둔 고사장은 지우고 다시 받습니다",
+        "게시글: '가. …'처럼 내어 쓴 문단의 앞 글자가 왼쪽에서 잘리던 문제, 본문 첫 줄 윗부분이 잘리던 문제",
+    ]),
     ChangelogEntry(version: "16.2", items: [
         "심야면학 좌석: 자리 묶음이 없는 층은 화면 폭만큼 한 줄에, 좌석 카드도 화면 폭으로 — 아이패드에서 오른쪽이 비지 않게",
         "아이패드 사이드바에 상벌점·하나뉴스",

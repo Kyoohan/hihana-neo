@@ -69,21 +69,39 @@ class ExamDayTest {
         assertEquals(listOf("21", "20", "10"), ExamNoticeParser.pick(posts, today, null).map { it.idx })
     }
 
-    private fun detail(vararg cells: String) = JSONObject()
-        .put("result", "success")
-        .put("data", JSONObject().put("targetVoList", JSONArray().put(JSONObject().put("contVoList", JSONArray().apply {
+    private fun target(id: String, vararg cells: String) = JSONObject()
+        .put("tgt_id", id)
+        .put("contVoList", JSONArray().apply {
             cells.forEachIndexed { i, c -> put(JSONObject().put("pct_title", "과목${i + 1}").put("pct_cont", c)) }
-        }))))
+        })
+
+    private fun detail(vararg targets: JSONObject) = JSONObject()
+        .put("result", "success")
+        .put("data", JSONObject().put("targetVoList", JSONArray().apply { targets.forEach { put(it) } }))
+
+    private fun seats(d: ExamNoticeParser.Detail) = (d as ExamNoticeParser.Detail.Seats).seats
 
     @Test fun parsesDetailAndFailures() {
         val posted = d(12, 1)
-        val seats = ExamNoticeParser.parseDetail(detail("12/14(월) /1교시 /Z901고사실 /가상과목", "0", "12/15(화) /3교시 /Z902고사실 /예시과목"), posted)
+        val seats = seats(ExamNoticeParser.parseDetail(detail(target("me01", "12/14(월) /1교시 /Z901고사실 /가상과목", "0", "12/15(화) /3교시 /Z902고사실 /예시과목")), posted, "me01"))
         assertEquals(listOf(ExamSeat(d(12, 14), 1, "Z901", "가상과목"), ExamSeat(d(12, 15), 3, "Z902", "예시과목")), seats)
-        // 재시험 글처럼 내용이 비면 빈 목록(무시), 상세 모양이 아니면 null(본인확인 필요로 봄).
-        assertEquals(emptyList<ExamSeat>(), ExamNoticeParser.parseDetail(detail("0", "0"), posted))
-        assertNull(ExamNoticeParser.parseDetail(JSONObject().put("result", "fail"), posted))
-        assertNull(ExamNoticeParser.parseDetail(JSONObject().put("result", "success").put("data", JSONObject()), posted))
-        assertNull(ExamNoticeParser.parseDetail(JSONObject().put("data", JSONObject().put("targetVoList", JSONArray())), posted))
+        assertEquals(emptyList<ExamSeat>(), seats(ExamNoticeParser.parseDetail(detail(target("me01", "0", "0")), posted, "me01")))
+        assertEquals(ExamNoticeParser.Detail.NotDetail, ExamNoticeParser.parseDetail(JSONObject().put("result", "fail"), posted, "me01"))
+        assertEquals(ExamNoticeParser.Detail.NotDetail, ExamNoticeParser.parseDetail(JSONObject().put("result", "success").put("data", JSONObject()), posted, "me01"))
+        assertEquals(ExamNoticeParser.Detail.NotDetail, ExamNoticeParser.parseDetail(JSONObject().put("data", JSONObject().put("targetVoList", JSONArray())), posted, "me01"))
+    }
+
+    /** 2026-12-12 제보: 대상 목록의 첫 학생이 다른 학생이었음 — 로그인 아이디가 든 대상만, 없으면 아무것도 쓰지 않음. */
+    @Test fun usesOnlyMyTarget() {
+        val posted = d(12, 1)
+        val other = target("other7", "12/14(월) /1교시 /Z401고사실 /남의과목")
+        val me = target("Me01", "12/14(월) /2교시 /Z305고사실 /내과목")
+        assertEquals(listOf(ExamSeat(d(12, 14), 2, "Z305", "내과목")), seats(ExamNoticeParser.parseDetail(detail(other, me), posted, "me01")))
+        assertEquals(ExamNoticeParser.Detail.NotMine, ExamNoticeParser.parseDetail(detail(other), posted, "me01"))
+        assertEquals(ExamNoticeParser.Detail.NotMine, ExamNoticeParser.parseDetail(detail(other, me), posted, null))
+        // 안쪽 객체의 아이디도 찾음, 숫자 아이디도.
+        val nested = JSONObject().put("member", JSONObject().put("id", 25001)).put("contVoList", JSONArray().put(JSONObject().put("pct_cont", "12/16(수) /1교시 /Z101고사실 /과목")))
+        assertEquals(1, seats(ExamNoticeParser.parseDetail(detail(other, nested), posted, "25001")).size)
     }
 
     @Test fun storedRoundTrip() {

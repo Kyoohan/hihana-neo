@@ -10,7 +10,7 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "16.2"
+    MARKETING_VERSION: "16.3"
     # 앱 ID 의 바탕 — 위젯은 여기에 .widgets, App Group 은 group.<이 값>. 빌드할 때 다른 값으로 바꾸면 따로 설치되는 앱이
     # 됩니다(SideStore 가 서로를 업데이트로 덮어 깔지 않게, 2026-12-02).
     HH_BUNDLE_BASE: com.skh.hihanaevo

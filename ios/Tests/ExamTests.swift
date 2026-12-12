@@ -73,21 +73,34 @@ final class ExamTests: XCTestCase {
         XCTAssertEqual(ExamSeatsAPI.parseLine("7/1(수) /1교시 /Z905고사실 /가상수학", posted: d(2026, 10, 2))?.date, d(2026, 7, 1))
     }
 
+    /// 2026-12-12 제보: 대상 목록에 학생 전원이 들어와 [0] 이 다른 학생이었음 — 로그인 아이디가 든 대상만, 없으면 아무것도.
+    func testUsesOnlyMyTarget() {
+        let other: [String: Any] = ["mem_id": "other7", "mem_no": 11, "contVoList": [["pct_cont": "12/14(월) /1교시 /Z401고사실 /남의과목"]]]
+        let me: [String: Any] = ["mem_id": "Me01", "mem_no": 25001, "contVoList": [["pct_cont": "12/14(월) /2교시 /Z305고사실 /내과목"]]]
+        let both: [String: Any] = ["result": "success", "data": ["targetVoList": [other, me]]]
+        guard case .seats(let seats) = ExamSeatsAPI.parseDetail(both, posted: d(2026, 12, 9), memId: "me01") else { return XCTFail() }
+        XCTAssertEqual(seats.map(\.subject), ["내과목"])
+        let onlyOther: [String: Any] = ["result": "success", "data": ["targetVoList": [other]]]
+        XCTAssertEqual(ExamSeatsAPI.parseDetail(onlyOther, posted: d(2026, 12, 9), memId: "me01"), .notMine)
+        XCTAssertEqual(ExamSeatsAPI.parseDetail(both, posted: d(2026, 12, 9), memId: nil), .notMine)
+        XCTAssertNotNil(ExamSeatsAPI.mine([other, me], memId: "25001"))
+    }
+
     func testParseDetailAndPosts() {
-        let json: [String: Any] = ["result": "success", "data": ["targetVoList": [["contVoList": [
+        let json: [String: Any] = ["result": "success", "data": ["targetVoList": [["mem_id": "me01", "contVoList": [
             ["pct_title": "과목1", "pct_cont": "12/14(월) /1교시 /Z911고사실 /가상역사"],
             ["pct_title": "과목2", "pct_cont": "0"],
             ["pct_title": "과목3", "pct_cont": "12/15(화) /3교시 /Z912고사실 /가상지리"],
         ]]]]]
-        let seats = ExamSeatsAPI.parseDetail(json, posted: d(2026, 12, 9))
-        XCTAssertEqual(seats?.count, 2)
-        XCTAssertEqual(seats?.first?.room, "Z911")
-        // 재시험 글처럼 내용이 비면 빈 목록, 대상 목록이 없으면 본인확인이 필요한 것으로(nil).
-        let emptyCont: [String: Any] = ["contVoList": [[String: Any]]()]
+        guard case .seats(let seats) = ExamSeatsAPI.parseDetail(json, posted: d(2026, 12, 9), memId: "me01") else { return XCTFail() }
+        XCTAssertEqual(seats.count, 2)
+        XCTAssertEqual(seats.first?.room, "Z911")
+        // 재시험 글처럼 내용이 비면 빈 목록, 대상 목록이 없으면 본인확인이 필요한 것으로.
+        let emptyCont: [String: Any] = ["mem_id": "me01", "contVoList": [[String: Any]]()]
         let retest: [String: Any] = ["data": ["targetVoList": [emptyCont]]]
-        XCTAssertEqual(ExamSeatsAPI.parseDetail(retest, posted: d(2026, 12, 9)), [])
+        XCTAssertEqual(ExamSeatsAPI.parseDetail(retest, posted: d(2026, 12, 9), memId: "me01"), .seats([]))
         let locked: [String: Any] = ["result": "success", "data": [String: Any]()]
-        XCTAssertNil(ExamSeatsAPI.parseDetail(locked, posted: d(2026, 12, 9)))
+        XCTAssertEqual(ExamSeatsAPI.parseDetail(locked, posted: d(2026, 12, 9), memId: "me01"), .notDetail)
 
         let rows: [[String: Any]] = [
             ["prv_idx": 3, "prv_title": "2026학년도 2학기 기말고사 학생 고사장 조회", "inputdate": "2026-12-09 10:00:00.0"],

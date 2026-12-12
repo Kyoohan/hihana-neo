@@ -202,6 +202,16 @@ object PlanStore {
         }
     }
 
+    suspend fun removeCachedJson(context: Context, name: String) {
+        val value = cacheValueKey(name)
+        val time = cacheTimeKey(name)
+        if (context.planDataStore.data.first()[value] == null) return
+        context.planDataStore.edit { prefs ->
+            prefs.remove(value)
+            prefs.remove(time)
+        }
+    }
+
     /**
      * 학사시스템 연결 해제·계정 바꾸기 때 이전 학생의 것만 지웁니다 (2026-12-02 점검).
      * 예전엔 아이디·비밀번호만 지워, 면학 위치(직접 고른 것 포함)·포털 기록·시간표·학사 캐시가 남아

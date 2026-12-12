@@ -150,6 +150,7 @@ object HanaAccountReset {
         "outing_spans",           // OutingSchedule.CACHE
         "homestay_history",       // HomeStaySchedule.HISTORY_CACHE — 학사일정에서 뽑은 귀가·귀교 기억
         ExamSchedule.CACHE,       // 개별 공지에서 받은 내 시험(날짜·교시·고사실·과목)
+        ExamSchedule.LEGACY_CACHE, // 예전 이름 — 다른 학생 것이 들었을 수 있음
     )
 
     /** 주마다·게시판마다 이름이 붙는 캐시. */
