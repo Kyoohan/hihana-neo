@@ -325,6 +325,15 @@ enum Schedule {
 
         func study(_ s: StudySession, _ place: StudyPlace?) -> Block { Block(kind: .study(s, place), start: at(s.start), end: at(s.end)) }
         let a = ExamDayTimes.study1A, b = ExamDayTimes.study1B, c = ExamDayTimes.study1C, two = ExamDayTimes.study2
+        // 마지막 교시 뒤 점심 — 이름은 그대로("점심시간"), 위젯이 이 이름으로 급식 메뉴를 띄웁니다.
+        let lunch = ExamDayTimes.lunch
+        if cursor <= lunch.start && lunch.end < a.start {
+            if cursor < lunch.start {
+                result.append(gap(Gap(label: "쉬는 시간", fallbackTitle: "쉬는 시간", caption: "1타임까지", next: .study(a, place1), accent: .breakTime), cursor, lunch.start))
+            }
+            result.append(gap(Gap(label: "점심시간", fallbackTitle: "점심시간", caption: "1타임까지", next: .study(a, place1), accent: .lunch), lunch.start, lunch.end))
+            cursor = lunch.end
+        }
         if a.start > cursor {
             result.append(gap(Gap(label: "쉬는 시간", fallbackTitle: "쉬는 시간", caption: "1타임까지", next: .study(a, place1), accent: .breakTime), cursor, a.start))
         }

@@ -21,7 +21,7 @@ object ExamDemo {
         TOMORROW("내일부터 시험", "오늘이 시험 전날 — 18시부터 '내일 시험' 카드. 펼치면 남은 시험 날"),
         FIRST_DAY("오늘 시험 첫날", "고사장 받음 · 오늘 1·3교시, 내일 2교시, 모레는 내 시험 없음, 글피 1·2교시"),
         NOTICE_PENDING("고사장 공지 전", "개별 공지를 아직 못 받은 시험 기간 — 교시 시각과 입실 시각만"),
-        LAST_DAY("오늘 마지막 시험", "오늘 2·4교시뿐 — 4교시가 끝나면 '기말고사가 종료되었습니다. 수고하셨습니다.'"),
+        LAST_DAY("오늘 마지막 시험", "오늘 2·3교시뿐 — 3교시가 끝나면 '기말고사가 종료되었습니다. 수고하셨습니다.'"),
     }
 
     /** 켜진 장면 — null 이면 꺼짐(실제 시험). */
@@ -60,7 +60,7 @@ object ExamDemo {
             Scenario.TOMORROW -> mapOf(at(1) to known(1, 2), at(2) to known(1, 3), at(3) to known(2))
             Scenario.FIRST_DAY -> mapOf(at(0) to known(1, 3), at(1) to known(2), at(2) to none, at(3) to known(1, 2))
             Scenario.NOTICE_PENDING -> mapOf(at(0) to pending, at(1) to pending, at(2) to pending)
-            Scenario.LAST_DAY -> mapOf(at(0) to known(2, 4))
+            Scenario.LAST_DAY -> mapOf(at(0) to known(2, 3))
         }
     }
 }

@@ -87,18 +87,21 @@ struct ExamSeat: Codable, Equatable, Hashable {
     let subject: String
 }
 
-/// 시험 날 시각 — 출처: 2학기 중간고사 학생 연수 자료. 기말고사도 같다고 가정합니다(2026-12-05).
+/// 시험 날 시각 — 출처: '2026학년도 2학기 기말고사 시간표'(2026-12-14 사용자 제공). 1·2학년 모두 3교시까지.
+/// 예전 값(08:20부터 10분 전 입실, 4교시 13:00)은 중간고사 연수 자료로 짐작한 것이었음.
 enum ExamDayTimes {
-    /// 교시 → (시작, 끝) 자정 기준 분.
+    /// 교시 → (본령, 종료령) 자정 기준 분.
     static let periods: [Int: (start: Int, end: Int)] = [
-        1: (8 * 60 + 20, 9 * 60 + 10),
-        2: (9 * 60 + 30, 10 * 60 + 20),
-        3: (10 * 60 + 40, 11 * 60 + 30),
-        4: (13 * 60, 13 * 60 + 50),
+        1: (8 * 60 + 30, 9 * 60 + 20),
+        2: (9 * 60 + 55, 10 * 60 + 45),
+        3: (11 * 60 + 20, 12 * 60 + 10),
     ]
-    static let lunch = (start: 11 * 60 + 30, end: 13 * 60)
-    /// 예비령 — 각 교시 10분 전 입실.
-    static let checkInBefore = 10
+    /// 마지막 교시 뒤 점심 — 끝 13:00 은 예전 시험 날 점심 끝을 그대로 쓴 가정.
+    static let lunch = (start: 12 * 60 + 10, end: 13 * 60)
+    /// 예비령 — 각 교시 20분 전 입실(08:10·09:35·11:00).
+    static let checkInBefore = 20
+    /// 마지막 교시.
+    static var lastPeriod: Int { periods.keys.max() ?? 3 }
     static let study1A = StudySession(name: "면학 1타임A", start: 14 * 60 + 10, end: 15 * 60 + 30)
     static let study1B = StudySession(name: "면학 1타임B", start: 16 * 60, end: 17 * 60 + 30)
     static let dinner = (start: 17 * 60 + 30, end: 18 * 60 + 50)
@@ -116,9 +119,9 @@ struct ExamDayInfo: Equatable {
     /// false 면 아직 개별 공지를 못 받아(또는 이번 시험 글이 아직 없어) 교시만 압니다.
     let known: Bool
 
-    /// 그날 내 마지막 시험이 끝나는 시각(자정 기준 분) — 모르면 4교시 끝, 알고 시험이 없으면 nil.
+    /// 그날 내 마지막 시험이 끝나는 시각(자정 기준 분) — 모르면 마지막 교시 끝, 알고 시험이 없으면 nil.
     var lastExamEnd: Int? {
-        if !known { return ExamDayTimes.periods[4]?.end }
+        if !known { return ExamDayTimes.periods[ExamDayTimes.lastPeriod]?.end }
         return seats.keys.compactMap { ExamDayTimes.periods[$0]?.end }.max()
     }
 }

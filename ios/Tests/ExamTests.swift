@@ -157,13 +157,14 @@ final class ExamTests: XCTestCase {
         XCTAssertEqual(p1?.room, "Z101 · 8:10 입실")
         XCTAssertEqual(block(blocks, 8, 15)?.title, "가상수학")   // 입실 전 쉬는 시간의 '다음'
         // 내 시험이 없는 교시는 자습 — 전날(일요일) 1타임 자리.
-        let p2 = block(blocks, 9, 40)
+        let p2 = block(blocks, 10, 0)
         XCTAssertEqual(p2?.statusLabel, "2교시 자습")
         XCTAssertEqual(p2?.room, "면학실 Z-9")
-        XCTAssertEqual(block(blocks, 9, 15)?.statusLabel, "쉬는 시간")
-        XCTAssertEqual(block(blocks, 12, 0)?.statusLabel, "점심시간")
-        XCTAssertEqual(block(blocks, 10, 45)?.room, "Z102 · 10:30 입실")
-        XCTAssertEqual(block(blocks, 13, 20)?.statusLabel, "4교시 자습")
+        XCTAssertEqual(block(blocks, 9, 30)?.statusLabel, "쉬는 시간")
+        XCTAssertEqual(block(blocks, 12, 30)?.statusLabel, "점심시간")
+        XCTAssertEqual(block(blocks, 11, 30)?.room, "Z102 · 11:00 입실")
+        // 기말고사는 3교시까지 — 점심 뒤엔 1타임A 전 쉬는 시간.
+        XCTAssertEqual(block(blocks, 13, 20)?.statusLabel, "쉬는 시간")
         // 오후는 1타임 A·B·C(그날 1타임 위치)와 2타임.
         XCTAssertEqual(block(blocks, 14, 30)?.statusLabel, "면학 1타임A")
         XCTAssertEqual(block(blocks, 14, 30)?.title, "도서관")
@@ -184,7 +185,7 @@ final class ExamTests: XCTestCase {
         XCTAssertEqual(block(blocks, 8, 30)?.room, "8:10 입실")
         // 지난 중간고사 목록만 있으면 이번 기말고사는 아직 모르는 것으로(자습으로 그리지 않음).
         let old = [ExamSeat(date: d(2026, 10, 12), period: 1, room: "Z101", subject: "가상수학")]
-        XCTAssertEqual(Schedule.blocks(for: mon, context: context(seats: old)).first { $0.start == mon.at(minutes: 9 * 60 + 30) }?.title, "2교시 시험")
+        XCTAssertEqual(Schedule.blocks(for: mon, context: context(seats: old)).first { $0.start == mon.at(minutes: 9 * 60 + 55) }?.title, "2교시 시험")
     }
 
     func testNotExamDayKeepsTimetable() {

@@ -160,15 +160,17 @@ class ExamDayTest {
         assertEquals("1교시 시험", first.statusLabel)
         assertEquals("가상과목", first.title)
         assertEquals("Z901", first.room)
-        val second = blockAt(day, 9, 40)
+        val second = blockAt(day, 10, 0)
         assertEquals("2교시 자습", second.statusLabel)
         assertEquals("도서관 8-88", second.room)
         assertEquals(Accent.STUDY, second.accent)
         // 자습 교시 앞은 입실 안내 없이 쉬는 시간.
-        assertEquals("쉬는 시간", blockAt(day, 9, 15).statusLabel)
+        assertEquals("쉬는 시간", blockAt(day, 9, 30).statusLabel)
         // 점심 이름은 그대로(위젯 급식 표시).
-        assertEquals("점심시간", blockAt(day, 12, 0).statusLabel)
-        assertEquals("4교시 자습", blockAt(day, 13, 10).statusLabel)
+        assertEquals("점심시간", blockAt(day, 12, 30).statusLabel)
+        // 기말고사는 3교시까지 — 점심 뒤엔 1타임A 전 쉬는 시간(4교시 없음).
+        assertEquals("쉬는 시간", blockAt(day, 13, 30).statusLabel)
+        assertTrue(Timetable.blocks(day, ::places).none { (it.kind as? BlockKind.LessonKind)?.period == 4 })
         // 0타임(1인2기)은 없고, 오후는 1타임 A·B·C(그날 1타임 위치), 밤 2타임(도서관이면 사용 불가 표시).
         assertTrue(Timetable.blocks(day, ::places).none { (it.kind as? BlockKind.StudyKind)?.session?.name == "면학 0타임" })
         val a = blockAt(day, 14, 30)
@@ -197,7 +199,7 @@ class ExamDayTest {
         assertEquals("1교시 시험", first.statusLabel)
         assertEquals("1교시 시험", first.headline)
         assertNull(first.room)
-        assertEquals("쉬는 시간 · 9:20 입실", blockAt(day, 9, 15).statusLabel)
+        assertEquals("쉬는 시간 · 9:35 입실", blockAt(day, 9, 30).statusLabel)
         // 교시마다 따로 — '다음'이 1교시 다음 2교시로.
         val blocks = Timetable.blocks(day, ::places)
         assertEquals(2, Timetable.nextEvent(blocks, first, day.atTime(8, 30))?.periodNumber)
@@ -223,11 +225,11 @@ class ExamDayTest {
         val mid = ExamSchedule.card(LocalDateTime.of(2026, 12, 14, 10, 0), dayOf)!!
         assertEquals(listOf(ExamSchedule.RowState.PAST, ExamSchedule.RowState.NEXT), mid.rows.map { it.state })
         // 마지막 시험이 끝나면 내일 시험으로.
-        val after = ExamSchedule.card(LocalDateTime.of(2026, 12, 14, 11, 40), dayOf)!!
+        val after = ExamSchedule.card(LocalDateTime.of(2026, 12, 14, 12, 20), dayOf)!!
         assertTrue(after.tomorrow)
         assertEquals(d(12, 15), after.date)
         // 마지막 날 시험이 끝나면 시험 이름과 함께 인사(12/15 는 학사 달력의 기말고사 기간 안).
-        val last = ExamSchedule.card(LocalDateTime.of(2026, 12, 15, 12, 0), dayOf)!!
+        val last = ExamSchedule.card(LocalDateTime.of(2026, 12, 15, 12, 20), dayOf)!!
         assertTrue(last.finished)
         assertEquals("기말고사가 종료되었습니다. 수고하셨습니다.", last.doneText)
         assertTrue(last.later.isEmpty())
@@ -249,7 +251,7 @@ class ExamDayTest {
         assertEquals(d(12, 17), gap.date)
         assertTrue(gap.later.isEmpty())
         // 17일 마지막 시험이 끝나면 인사, 18일(시험 기간 마지막 날·내 시험 없음)에도 하루 종일 인사.
-        assertTrue(ExamSchedule.card(LocalDateTime.of(2026, 12, 17, 12, 0), dayOf)!!.finished)
+        assertTrue(ExamSchedule.card(LocalDateTime.of(2026, 12, 17, 12, 20), dayOf)!!.finished)
         val friday = ExamSchedule.card(LocalDateTime.of(2026, 12, 18, 21, 0), dayOf)!!
         assertEquals("기말고사가 종료되었습니다. 수고하셨습니다.", friday.doneText)
         // 시험 기간이 끝난 다음 날은 카드 없음(브리핑으로).
@@ -259,7 +261,7 @@ class ExamDayTest {
     @Test fun morningTextIsLocal() {
         assertEquals("오늘 시험: 1교시 가상과목(Z901) · 3교시 예시과목", ExamSchedule.morningText(known).second)
         val unknown = ExamSchedule.morningText(Timetable.ExamDay(emptyMap(), false, null)).second
-        assertEquals("오늘 시험: 1교시 8:20 · 2교시 9:30 · 3교시 10:40 · 4교시 13:00", unknown)
+        assertEquals("오늘 시험: 1교시 8:30 · 2교시 9:55 · 3교시 11:20", unknown)
     }
 
     // MARK: 신청 화면 안내

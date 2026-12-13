@@ -760,21 +760,21 @@ object Timetable {
     fun examDay(date: LocalDate): ExamDay? = examDays?.get(date)
 
     /**
-     * 시험 날 교시 시각(자정 기준 분) — 2학기 중간고사 학생 연수 자료. 기말고사도 같다고 **가정**합니다(자료가 중간고사 것뿐).
-     * 교시마다 예비령(10분 전)에 입실합니다([EXAM_ENTRY_MINUTES]).
+     * 시험 날 교시 시각(자정 기준 분, 본령~종료령) — '2026학년도 2학기 기말고사 시간표'(2026-12-14 사용자 제공). 1·2학년 모두
+     * 3교시까지: 1교시 08:30~09:20, 2교시 09:55~10:45, 3교시 11:20~12:10. 교시마다 예비령(20분 전: 08:10·09:35·11:00)에
+     * 입실합니다([EXAM_ENTRY_MINUTES]). 예전 값(08:20부터 10분 전 입실, 4교시 13:00)은 중간고사 연수 자료로 짐작한 것이었음.
      */
     val examPeriodTimes: Map<Int, Pair<Int, Int>> = mapOf(
-        1 to (8 * 60 + 20 to 9 * 60 + 10),
-        2 to (9 * 60 + 30 to 10 * 60 + 20),
-        3 to (10 * 60 + 40 to 11 * 60 + 30),
-        4 to (13 * 60 + 0 to 13 * 60 + 50),
+        1 to (8 * 60 + 30 to 9 * 60 + 20),
+        2 to (9 * 60 + 55 to 10 * 60 + 45),
+        3 to (11 * 60 + 20 to 12 * 60 + 10),
     )
 
     /** 예비령 — 교시 시작 몇 분 전에 입실하는지. */
-    const val EXAM_ENTRY_MINUTES = 10
+    const val EXAM_ENTRY_MINUTES = 20
 
-    /** 시험 날 점심 — 3교시 뒤 11:30~13:00. */
-    val examLunch: Pair<Int, Int> = (11 * 60 + 30) to (13 * 60)
+    /** 시험 날 점심 — 3교시(마지막 교시) 끝 12:10~13:00. 13:00 은 예전 시험 날 점심 끝을 그대로 쓴 **가정**. */
+    val examLunch: Pair<Int, Int> = (12 * 60 + 10) to (13 * 60)
 
     /** 시험 날 저녁 — 17:30~18:50 (그 뒤 10분은 쉬는 시간, 19:00 1타임C). */
     val examDinner: Pair<Int, Int> = (17 * 60 + 30) to (18 * 60 + 50)
@@ -805,7 +805,7 @@ object Timetable {
     }
 
     /**
-     * 시험 날 하루 — 기상 → 아침 → 입실 → 1~3교시(사이 20분 쉬는 시간) → 점심 → 4교시 → 면학 1타임A·B·C → 간식 → 2타임.
+     * 시험 날 하루 — 기상 → 아침 → 입실 → 1~3교시(사이 35분 쉬는 시간, 다음 교시 입실 시각 표시) → 점심 → 면학 1타임A·B·C → 간식 → 2타임.
      * 시험·개별 공지 전 교시 앞의 대기 구간엔 "8:10 입실" 처럼 입실 시각을 붙입니다(끼니 구간은 위젯이 이름으로 끼니를 찾으므로
      * 이름은 그대로 두고 남은 시간 안내에). 1타임 A·B·C 장소는 그날 1타임 위치, 2타임은 그날 2타임 위치.
      */
@@ -857,6 +857,14 @@ object Timetable {
         fun study(session: StudySession, place: StudyPlace?) = Block(BlockKind.StudyKind(session, place), at(session.start), at(session.end))
         fun nextOf(session: StudySession, place: StudyPlace?) = NextUp.StudyNext(session, place)
 
+        // 마지막 교시 뒤 점심 — 이름은 그대로("점심시간"), 위젯이 이 이름으로 급식 메뉴를 띄웁니다.
+        if (cursor <= examLunch.first && examLunch.second < s.study1A.start) {
+            if (cursor < examLunch.first) {
+                result += gapBlock(Gap("쉬는 시간", "쉬는 시간", "1타임A까지", nextOf(s.study1A, place1), Accent.BREAK_TIME), cursor, examLunch.first)
+            }
+            result += gapBlock(Gap("점심시간", "점심시간", "1타임A까지", nextOf(s.study1A, place1), Accent.LUNCH), examLunch.first, examLunch.second)
+            cursor = examLunch.second
+        }
         if (cursor < s.study1A.start) {
             result += gapBlock(Gap("쉬는 시간", "쉬는 시간", "1타임A까지", nextOf(s.study1A, place1), Accent.BREAK_TIME), cursor, s.study1A.start)
         }

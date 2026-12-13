@@ -18,6 +18,15 @@
       "category": "education",
       "versions": [
         {
+          "version": "16.4",
+          "buildVersion": "653",
+          "date": "2026-12-14",
+          "localizedDescription": "• 시험 날 시각: 기말고사 시간표대로 1교시 8:30 · 2교시 9:55 · 3교시 11:20, 입실은 각 교시 20분 전(8:10 · 9:35 · 11:00), 4교시 없음",
+          "downloadURL": "https://github.com/Kyoohan/hihana-neo/releases/download/v16.4/hihana-neo-16.4-ios.ipa",
+          "size": 5689404,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "16.3",
           "buildVersion": "650",
           "date": "2026-12-12",

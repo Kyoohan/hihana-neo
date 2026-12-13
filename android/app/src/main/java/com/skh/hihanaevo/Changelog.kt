@@ -8,6 +8,12 @@ data class ChangelogEntry(val version: String, val items: List<String>)
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        "16.4",
+        listOf(
+            "시험 날 시각: 기말고사 시간표대로 1교시 8:30 · 2교시 9:55 · 3교시 11:20, 입실은 각 교시 20분 전(8:10 · 9:35 · 11:00), 4교시 없음",
+        ),
+    ),
+    ChangelogEntry(
         "16.3",
         listOf(
             "시험 고사장: 고사장을 불러올 때 내 시험이 아닌 교시·고사실이 들어가던 오류 — 받아 둔 고사장은 지우고 다시 받습니다",

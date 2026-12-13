@@ -20,7 +20,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 /*
- * 시험 기간 — 시험 날 일과(시간표 대신 1~4교시 시험·자습, 오후 면학 1타임 A·B·C), 홈의 '오늘 시험' 카드, 아침 알림.
+ * 시험 기간 — 시험 날 일과(시간표 대신 1~3교시 시험·자습, 오후 면학 1타임 A·B·C), 홈의 '오늘 시험' 카드, 아침 알림.
  *
  * 시험 날 = 학사 달력([SemesterCalendar])의 내 학년 시험 기간에 든 평일, 또는 개별 공지에서 받은 내 시험이 있는 날.
  * 내 시험(날짜·교시·고사실·과목)은 포털 '개별 공지'의 고사장 글에서 읽기만 합니다(조회 전용, 조회수도 올리지 않음):
@@ -497,7 +497,7 @@ object ExamSchedule {
         return "$name${if (batchim) "이" else "가"} 종료되었습니다. 수고하셨습니다."
     }
 
-    /** 그날의 줄 — 내 시험을 알면 내 시험 교시만, 모르면 1~4교시 시각만. */
+    /** 그날의 줄 — 내 시험을 알면 내 시험 교시만, 모르면 1~3교시 시각만. */
     internal fun rows(date: LocalDate, day: Timetable.ExamDay, now: LocalDateTime): List<CardRow> {
         val periods = if (day.known) day.sittings.keys.sorted() else Timetable.examPeriodTimes.keys.sorted()
         var nextMarked = false
