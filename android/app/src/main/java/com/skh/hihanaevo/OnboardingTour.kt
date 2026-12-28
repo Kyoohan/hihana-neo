@@ -131,16 +131,18 @@ enum class TourKind {
     WELCOME,
     /** 14.0(Evo) 투어를 아직 안 본 사람 — 13.x 이하에서 바로 올라온 경우. */
     UPDATE,
-    /** 14.0 투어는 봤고 그 뒤 버전에서 새로 생긴 것만 — 오프닝 없이 몇 장. 14.3 투어를 못 봤으면 14.3 장부터, 그다음 15 장. */
+    /** 14.0 투어는 봤고 그 뒤 버전에서 새로 생긴 것만 — 오프닝 없이 몇 장. 17 장(소개 영상부터)이 먼저, 14.3·15 투어를 못 봤으면 그 장들도 뒤에. */
     WHATS_NEW,
 }
 
 /** 이 버전의 투어 — 앱을 열 때 이 값보다 작게 기록돼 있으면 한 번 보여 줍니다 (새로 설치는 새로 설치 투어, 업데이트는 업데이트 투어). */
-const val TOUR_VERSION = 152
+const val TOUR_VERSION = 170
 /** Evo 개편 투어(14.0) — 이보다 작게 기록된 사람은 개편 투어부터. */
 private const val EVO_TOUR_VERSION = 140
 /** 14.3 새 기능 투어 — 이보다 작게 기록된 사람(14.0~14.2 에서 바로 올라옴)은 15 장 앞에 14.3 장도. */
 private const val NEW143_TOUR_VERSION = 143
+/** 15 새 기능 투어(15.2) — 이보다 작게 기록된 사람은 17 장 뒤에 15 장도. */
+private const val NEW15_TOUR_VERSION = 152
 private const val TOUR_PREFS = "prompts"
 private const val KEY_TOUR_VERSION = "tourVersion"
 
@@ -184,6 +186,8 @@ private enum class TourPage {
     NEW143_CLASSROOM, NEW143_MY_EVENTS, NEW143_WEATHER, NEW143_MORE,
     /** 15.0~15.2 — 하루 전체 Now Bar(15.2, Android 16+ 에서만), 외출·외박 승인 알림(15.0), 그 밖에. 15.0·15.1 은 투어 없이 나가 15.2 에서 함께. */
     NEW15_LIVE, NEW15_OUTING, NEW15_MORE,
+    /** 17.0 — 소개 영상, 단축 수업·잔류, 방학 시간표와 길찾기, 그 밖에. */
+    NEW17_FILM, NEW17_WINTER, NEW17_VACATION, NEW17_MORE,
 }
 
 /** 투어의 원 아이콘 색 — 설정 첫 화면과 같은 One UI 9 설정 색. */
@@ -260,22 +264,33 @@ private fun TourContent(
                 // 15 에서 생긴 것 중 큰 둘 — 나머지는 개편 투어의 '그 밖에'와 겹치지 않게 빼 둡니다.
                 if (Build.VERSION.SDK_INT >= 36) add(TourPage.NEW15_LIVE)
                 add(TourPage.NEW15_OUTING)
+                add(TourPage.NEW17_FILM)
+                add(TourPage.NEW17_WINTER)
+                add(TourPage.NEW17_VACATION)
                 if (com.skh.hihanaevo.ui.PageBackgroundStore.exists(context)) add(TourPage.UPDATE_BACKGROUND)
                 add(TourPage.UPDATE_MORE)
                 if (needsPermissions) add(TourPage.PERMISSIONS)
                 if (ClassroomBridge.available) add(TourPage.CLASSROOM_LINK)
             }
             TourKind.WHATS_NEW -> buildList {
-                if (seenTourVersion(context) < NEW143_TOUR_VERSION) {
+                val seen = seenTourVersion(context)
+                // 이번 버전이 먼저 — 예전 버전 장이 앞서면 정작 새 소식이 맨 뒤로 밀립니다.
+                add(TourPage.NEW17_FILM)
+                add(TourPage.NEW17_WINTER)
+                add(TourPage.NEW17_VACATION)
+                add(TourPage.NEW17_MORE)
+                if (seen < NEW143_TOUR_VERSION) {
                     add(TourPage.NEW143_CLASSROOM)
                     add(TourPage.NEW143_MY_EVENTS)
                     add(TourPage.NEW143_WEATHER)
                     add(TourPage.NEW143_MORE)
                 }
                 // Now Bar(실시간 정보)는 Android 16 부터 — 그 아래 버전은 막대가 바뀌지 않아 이 장을 뺍니다.
-                if (Build.VERSION.SDK_INT >= 36) add(TourPage.NEW15_LIVE)
-                add(TourPage.NEW15_OUTING)
-                add(TourPage.NEW15_MORE)
+                if (seen < NEW15_TOUR_VERSION) {
+                    if (Build.VERSION.SDK_INT >= 36) add(TourPage.NEW15_LIVE)
+                    add(TourPage.NEW15_OUTING)
+                    add(TourPage.NEW15_MORE)
+                }
                 if (needsPermissions) add(TourPage.PERMISSIONS)
                 // 아직 클래스룸을 연결하지 않았으면 끝에 연결 장 — 과제를 보려면 연결이 먼저라서.
                 if (ClassroomBridge.available && !ClassroomBridge.isConnected(context)) add(TourPage.CLASSROOM_LINK)
@@ -456,6 +471,10 @@ private fun TourContent(
                             TourPage.NEW15_LIVE -> New15LivePage()
                             TourPage.NEW15_OUTING -> New15OutingPage()
                             TourPage.NEW15_MORE -> New15MorePage()
+                            TourPage.NEW17_FILM -> New17FilmPage(active = !opening && pagerState.currentPage == index)
+                            TourPage.NEW17_WINTER -> New17WinterPage()
+                            TourPage.NEW17_VACATION -> New17VacationPage()
+                            TourPage.NEW17_MORE -> New17MorePage()
                             TourPage.NAVIGATE -> NavigatePage()
                             TourPage.PRACTICE -> PracticePage(onDone = { practiced = true })
                         }
@@ -1436,10 +1455,11 @@ private fun ColumnScope.LoginPage(onReady: (LoginAction?) -> Unit, onLinked: () 
     }
     var memId by remember { mutableStateOf("") }
     var memPwd by remember { mutableStateOf("") }
-    var grade by remember { mutableIntStateOf(PlanStore.DEFAULT_STUDENT_GRADE) }
+    // 학년 대신 기수 — 학년은 3월마다 바뀌어 기수를 저장합니다(칸에는 '16기 · 2학년'처럼 지금 학년도 함께).
+    var cohort by remember { mutableIntStateOf(Cohort.of(PlanStore.DEFAULT_STUDENT_GRADE, PlanStore.today())) }
     var checking by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { grade = PlanStore.studentGrade(context) }
+    LaunchedEffect(Unit) { cohort = PlanStore.studentCohort(context) }
 
     fun login() {
         val id = memId.trim()
@@ -1449,7 +1469,7 @@ private fun ColumnScope.LoginPage(onReady: (LoginAction?) -> Unit, onLinked: () 
         checking = true
         failure = null
         scope.launch {
-            PlanStore.setStudentGrade(context, grade)
+            PlanStore.setStudentCohort(context, cohort)
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val portal = HanaPortalClient.get()
@@ -1509,10 +1529,11 @@ private fun ColumnScope.LoginPage(onReady: (LoginAction?) -> Unit, onLinked: () 
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surface).padding(4.dp),
     ) {
-        (1..3).forEach { g ->
-            val on = g == grade
+        val today = PlanStore.today()
+        Cohort.enrolled(today).reversed().forEach { c ->
+            val on = c == cohort
             Text(
-                "${g}학년",
+                "${c}기 · ${Cohort.gradeOn(c, today)}학년",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1521,7 +1542,7 @@ private fun ColumnScope.LoginPage(onReady: (LoginAction?) -> Unit, onLinked: () 
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(if (on) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f) else Color.Transparent)
-                    .clickable { grade = g }
+                    .clickable { cohort = c }
                     .padding(vertical = 10.dp),
             )
         }
@@ -2366,5 +2387,151 @@ private fun ColumnScope.New15MorePage() {
             "하이하나 접속이 끊긴 뒤 영어 오류가 뜨던 것, 게시글에서 뽑은 먼 날짜 일정이 목록 끝에 남던 것, 업데이트할 때마다 설정에 빨간 점이 뜨던 것을 고쳤습니다. " +
                 "좁은 위젯의 남은 시간은 다시 분:초로 보입니다.",
         )
+    }
+}
+
+// MARK: - 17 새 기능 투어 — 겨울방학 버전. 날짜·시각은 WinterPlan 의 값, 그림은 실제 화면 부품. 제목은 명사형, 설명은 문장.
+
+@Composable
+private fun ColumnScope.New17FilmPage(active: Boolean) {
+    PageHead("17", "단축 수업부터 개학까지의 시간표", isNew = true)
+    Spacer(Modifier.height(18.dp))
+    // 태블릿 가로처럼 낮은 화면에선 영상·설명이 '다음' 단추에 가려지지 않게 폭을 줄여 한 화면에 다 들어오게 합니다.
+    // 410dp 는 위쪽 제목과 아래 설명·단추가 차지하는 높이(화면에서 재서 정한 값).
+    val filmWidth = ((androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 410) * 0.9f).dp.coerceAtLeast(240.dp)
+    TourFilm(
+        active = active,
+        modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = filmWidth),
+        description = "17 소개 영상. 단축 수업, 잔류와 학원이 채워지는 방학 달력, 네이버 지도 길찾기를 차례로 보여 줍니다.",
+    )
+    Spacer(Modifier.height(14.dp))
+    Text(
+        "12월 28일 단축 수업부터 3월 개학까지, 날마다 달라지는 일과를 홈과 타임라인, 위젯에서 그대로 볼 수 있습니다.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** 하루 일과 한 줄 — 왼쪽 시각, 오른쪽 이름(타임라인 칸을 줄인 모양). */
+@Composable
+private fun TourTimeRow(time: String, title: String, tint: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(98.dp))
+        Box(Modifier.size(width = 4.dp, height = 22.dp).clip(CircleShape).background(tint))
+        Spacer(Modifier.width(10.dp))
+        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun ColumnScope.New17WinterPage() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    PageHead(
+        "겨울 일과",
+        "단축 수업과 잔류 일과",
+        "1월 11일까지는 30분 교시와 오후 행사가 학교 일정 운영표대로 저절로 들어갑니다. 방학 동안에는 잔류 여부에 맞춰 평일·주말 잔류 일과를 보여 드립니다.",
+        isNew = true,
+    )
+    TourCaption("12월 29일 화요일")
+    OneUiCard(Modifier.fillMaxWidth()) {
+        TourTimeRow("08:20–13:40", "1–7교시 (30분씩)", TourBlue)
+        TourTimeRow("14:00–15:50", "학급특색활동", TourViolet)
+        TourTimeRow("16:00–17:50", "주한외국공관 특강", TourViolet)
+    }
+    Spacer(Modifier.height(16.dp))
+    // 실제 설정과 같은 고르기 — 여기서 고르면 바로 적용되고 홈의 물음은 사라집니다.
+    TourCaption("겨울방학 잔류 — 여기서 바로 고를 수 있습니다")
+    val stay = remember(WinterSchedule.revision) { WinterSchedule.stay(context) }
+    OneUiCard(Modifier.fillMaxWidth()) {
+        com.skh.hihanaevo.ui.OneUiChipStrip {
+            WinterStay.entries.forEach { option ->
+                com.skh.hihanaevo.ui.OneUiChip(selected = stay == option, onClick = { scope.launch { WinterSchedule.setStay(context, option) } }, label = option.label)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "1기는 1/18~1/29, 2기는 2/1~2/16입니다. 앱에 보일 일과만 정하는 것이고, 학교 잔류 신청이 되지는 않습니다. 나중에 타임라인의 '방학 시간표'에서 바꿀 수 있습니다.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ColumnScope.New17VacationPage() {
+    PageHead(
+        "방학 시간표",
+        "한 번만 넣는 학원과 길찾기",
+        "방과후 수업이나 학원은 요일과 기간을 정해 한 번만 넣으면 방학 동안 되풀이됩니다. 장소를 적어 두면 '길찾기' 단추가 생기고, 누르면 네이버 지도에서 그 장소를 찾아 줍니다.",
+        isNew = true,
+    )
+    TourCaption("방학 시간표")
+    OneUiCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("수학 학원", style = MaterialTheme.typography.bodyLarge)
+                Text("매주 화·목 14:00–16:00 · 2/2~2/25 · 연신내역", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(10.dp))
+            // 그림이라 눌리지 않습니다 — 실제 단추(Neutral)와 같은 모양만.
+            Text(
+                "길찾기",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)).padding(horizontal = 16.dp, vertical = 9.dp),
+            )
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    OneUiCard(Modifier.fillMaxWidth()) {
+        TourRow(
+            rememberVectorPainter(Icons.Filled.Add), TourBlue, "넣는 곳",
+            "타임라인 위쪽의 '방학 시간표'에서 '방학 일정 추가'를 누릅니다. 방과후 수업은 교시를 고르면 시각이 채워집니다.",
+        )
+        RowGap()
+        TourRow(
+            painterResource(R.drawable.ic_home_stay), TourOrange, "길찾기가 보이는 곳",
+            "홈의 '지금' 카드 아래, 타임라인에서 일정을 눌렀을 때, 방학 시간표 목록에서 누를 수 있습니다.",
+        )
+        RowGap()
+        TourRow(
+            painterResource(R.drawable.ic_school), TourSlate, "학교 안 교실이라면",
+            "일정을 넣을 때 '네이버 지도 길찾기'를 끄면 단추가 보이지 않습니다.",
+        )
+    }
+}
+
+@Composable
+private fun ColumnScope.New17MorePage() {
+    PageHead("그 밖에", "그 밖에 달라진 것", "17에서 함께 바뀐 것들입니다.")
+    OneUiCard(Modifier.fillMaxWidth()) {
+        TourRow(
+            rememberVectorPainter(Icons.Filled.DateRange), TourPink, "시험 뒤에도 이어지는 D-day",
+            "홈의 시험 D-day가 시험이 모두 끝나면 겨울방학식까지, 방학식 날부터는 개학까지 남은 날을 셉니다. 1·2학년에게 보입니다.",
+        )
+        RowGap()
+        TourRow(
+            painterResource(R.drawable.ic_groups), TourGreen, "학년 대신 기수",
+            "설정에서 기수를 골라 두면 3월 1일에 학년이 저절로 올라갑니다.",
+        )
+        RowGap()
+        // 폰에는 없는 기능이라 태블릿에서만 알립니다.
+        if (androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600) {
+            TourRow(
+                painterResource(R.drawable.ic_widgets), TourViolet, "태블릿 사이드바",
+                "날씨·상벌점·하나뉴스를 사이드바에서 바로 열 수 있습니다.",
+            )
+            RowGap()
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            VersionLogo(17, 32.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("17 버전 로고", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                Text("정보 화면의 로고가 감긴 비단 모양으로 바뀌었습니다.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }

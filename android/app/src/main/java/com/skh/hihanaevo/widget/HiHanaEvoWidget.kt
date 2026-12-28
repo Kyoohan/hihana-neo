@@ -283,7 +283,7 @@ internal fun widgetPlace(block: Block): String? = when (val kind = block.kind) {
 
 /** '이후 일정' 이름 — 수업은 "5교시 과목", 면학은 "1타임 · 장소". */
 internal fun rowTitle(block: Block): String = when (val kind = block.kind) {
-    is BlockKind.LessonKind -> if (kind.lesson.isFree) "${kind.period}교시 공강" else "${kind.period}교시 ${kind.lesson.title}"
+    is BlockKind.LessonKind -> if (kind.lesson.isFree) "${kind.period}교시 공강" else kind.lesson.periodTitle(kind.period)
     is BlockKind.StudyKind -> "${kind.session.name} · ${kind.place?.name ?: "위치 미설정"}"
     is BlockKind.OutingKind -> block.statusLabel
     else -> block.title
@@ -724,7 +724,7 @@ private fun ScheduleContent(
 private fun statusText(block: Block): String {
     val kind = block.kind
     if (kind is BlockKind.LessonKind && !kind.lesson.isFree) {
-        return "${kind.period}교시 · ${kind.lesson.title}"
+        return kind.lesson.periodTitle(kind.period, " · ")
     }
     // 공강처럼 교시가 상태 라벨과 겹치면 중복을 피해 교시만 보여줍니다
     if (block.periodNumber != null && block.room == null) return "${block.periodNumber}교시"

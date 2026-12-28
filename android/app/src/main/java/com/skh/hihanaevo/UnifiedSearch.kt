@@ -55,7 +55,7 @@ sealed interface SearchPick {
 @Composable
 fun UnifiedSearchScreen(
     schedule: List<HanaScheduleEntry>,
-    studentGrade: Int,
+    studentCohort: StudentCohort,
     agendaExtras: List<AgendaItem>,
     classroom: ClassroomSnapshot?,
     alims: List<HanaAlim>,
@@ -80,9 +80,9 @@ fun UnifiedSearchScreen(
         val hay = fields.filterNotNull().joinToString("\n").lowercase()
         return terms.all { it in hay }
     }
-    val agenda = remember(terms, schedule, agendaExtras, studentGrade) {
+    val agenda = remember(terms, schedule, agendaExtras, studentCohort) {
         if (terms.isEmpty()) emptyList()
-        else Agenda.merge(schedule, studentGrade, agendaExtras, PlanStore.today().minusDays(30)).filter { hit(it.title, it.detail) }
+        else Agenda.merge(schedule, studentCohort, agendaExtras, PlanStore.today().minusDays(30)).filter { hit(it.title, it.detail) }
     }
     val boardHits = remember(terms, boards) { if (terms.isEmpty()) emptyList() else boards.filter { (_, p) -> hit(p.title, p.writer) } }
     val classroomHits = remember(terms, classroom) {

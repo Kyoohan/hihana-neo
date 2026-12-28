@@ -166,9 +166,27 @@ enum class ExamRole {
     PENDING,
 }
 
-data class Lesson(val subject: String, val room: String?, val exam: ExamRole? = null) {
-    /** 공강 — 교실이 없는 평소 수업. 시험 날 교시는 장소를 몰라도(자습 위치 모름) 공강이 아닙니다. */
-    val isFree: Boolean get() = room == null && exam == null
+data class Lesson(
+    val subject: String,
+    val room: String?,
+    val exam: ExamRole? = null,
+    /**
+     * 교시 대신 보여 줄 이름 — 행사("학술제")·방학 일정("방과후")처럼 교시 번호가 없는 칸(2026-12-19). 있으면 상태 줄이
+     * "N교시 수업 중" 대신 이 이름이고, 교시 번호([Block.periodNumber])는 없습니다.
+     */
+    val label: String? = null,
+    /** 네이버 지도로 찾아갈 수 있는 학교 밖 장소 이름 — 방학 일정에서 길찾기를 켠 것만(교실·지정석은 null). */
+    val mapPlace: String? = null,
+) {
+    /** 공강 — 교실이 없는 평소 수업. 시험 날 교시·행사·방학 일정은 장소를 몰라도 공강이 아닙니다. */
+    val isFree: Boolean get() = room == null && exam == null && label == null
+
+    /** "3교시" 또는 [label] — 위젯·타임라인·브리핑이 교시 자리에 쓰는 말. */
+    fun periodLabel(period: Int): String = label ?: "${period}교시"
+
+    /** "3교시 국어" · "8–9교시 학급특색활동" — 이름과 제목이 같으면("담임시간") 한 번만. */
+    fun periodTitle(period: Int, separator: String = " "): String =
+        periodLabel(period).let { if (it == title) it else "$it$separator$title" }
 
     /**
      * 포털 과목명은 "스포츠 생활1(남)(5반) 김응주 /" 처럼 끝에 담당 선생님과 빗금이 붙어 옵니다.
@@ -263,7 +281,7 @@ sealed class NextUp {
 
     /** 다음이 몇 교시인지 — 위젯에서 "N교시"를 과목명과 나란히 보여줄 때 씁니다 */
     val period: Int?
-        get() = (this as? LessonNext)?.periodNumber
+        get() = (this as? LessonNext)?.takeIf { it.lesson.label == null }?.periodNumber
 }
 
 /** 쉬는 시간 / 식사 시간처럼 "다음 것을 기다리는" 구간 */
@@ -297,7 +315,11 @@ data class Block(val kind: BlockKind, val start: LocalDateTime, val end: LocalDa
             is BlockKind.LessonKind -> when (kind.lesson.exam) {
                 ExamRole.EXAM, ExamRole.PENDING -> "${kind.period}교시 시험"
                 ExamRole.SELF_STUDY -> "${kind.period}교시 자습"
-                null -> if (kind.lesson.isFree) "${kind.period}교시 · 공강" else "${kind.period}교시 수업 중"
+                null -> when {
+                    kind.lesson.label != null -> kind.lesson.label
+                    kind.lesson.isFree -> "${kind.period}교시 · 공강"
+                    else -> "${kind.period}교시 수업 중"
+                }
             }
             is BlockKind.StudyKind -> kind.session.name
             is BlockKind.GapKind -> kind.gap.label
@@ -332,10 +354,13 @@ data class Block(val kind: BlockKind, val start: LocalDateTime, val end: LocalDa
             BlockKind.BlankKind -> null
         }
 
+    /** 네이버 지도로 찾아갈 장소([Lesson.mapPlace]). */
+    val mapPlace: String? get() = (kind as? BlockKind.LessonKind)?.lesson?.mapPlace
+
     /** 지금(또는 다음) 이 몇 교시인지 — 위젯에서 "N교시"를 과목명과 나란히 보여줄 때 씁니다 */
     val periodNumber: Int?
         get() = when (kind) {
-            is BlockKind.LessonKind -> kind.period
+            is BlockKind.LessonKind -> kind.period.takeIf { kind.lesson.label == null }
             is BlockKind.GapKind -> kind.gap.next?.period
             else -> null
         }
@@ -710,7 +735,9 @@ object Timetable {
         return when (stay) {
             // 시험이 있는 날은 학교에 있으니 '귀가 중'으로 비우지 않습니다 — 실제 달력에선 겹치지 않지만, 보정 실수나
             // 개발자 탭 시험 데모(귀가 주말에 켜도 시험 날 일과가 보이게)에서 시험 날이 사라지지 않게(2026-12-05).
-            HomeStay.AWAY -> if (examDay(date) != null) blocks else listOf(Block(BlockKind.BlankKind, startOfDay, endOfDay))
+            // 방학 일정(직접 넣은 수업·잔류 일과)이 있는 날도 — 집에 있어도 그 일정은 보여야 해서(2026-12-19).
+            HomeStay.AWAY -> if (examDay(date) != null || customDay(date)?.items?.isNotEmpty() == true) blocks
+            else listOf(Block(BlockKind.BlankKind, startOfDay, endOfDay))
             HomeStay.RETURN -> {
                 // 귀교 시각 전은 비우고, 그 시각에 걸친 일정은 귀교 시각부터 남깁니다.
                 val cutoff = startOfDay.plusMinutes(homeReturnAt(date).toLong())
@@ -734,6 +761,97 @@ object Timetable {
                 kept + Block(BlockKind.BlankKind, tailStart, endOfDay)
             }
         }
+    }
+
+    // ---------- 그날만의 일과 (단축 수업·방학) ----------
+
+    /**
+     * 시간표·평소 일과 대신 쓰는 하루(2026-12-19) — 기말고사 뒤 단축 수업(12/28~1/8, 30분 교시와 오후 행사)과 방학(잔류 일과,
+     * 잔류하지 않으면 직접 넣은 방학 일정만). 앱(WinterSchedule)이 학년·잔류 여부로 계산해 설치합니다. [items] 사이 빈 시간은
+     * '쉬는 시간', 첫 칸 전과 마지막 칸 뒤는 빈 화면입니다. 외출·귀가·심야면학은 평소처럼 이 위에 얹힙니다.
+     */
+    data class CustomDay(
+        val items: List<CustomItem>,
+        /** 칸 사이 빈 시간의 이름 — 학교 일과는 '쉬는 시간', 집에서 보내는 방학 날은 '자유 시간'. */
+        val gapName: String = "쉬는 시간",
+    )
+
+    sealed class CustomItem {
+        abstract val start: Int
+        abstract val end: Int
+        /** 시간표 수업 — [weekday] 요일의 [period] 교시 과목을 이 시각에(1/5 처럼 다른 요일 시간표도). 과목이 없으면 빠집니다. */
+        data class Period(override val start: Int, override val end: Int, val period: Int, val weekday: Int) : CustomItem()
+        /** 행사·방학 일정 — [label] 이 상태 줄(없으면 제목), [place] 는 장소. */
+        data class Event(override val start: Int, override val end: Int, val title: String, val place: String? = null, val label: String? = null, val map: Boolean = false) : CustomItem() {
+            internal fun lesson() = Lesson(title, place, label = label ?: title, mapPlace = place?.takeIf { map })
+        }
+        /** 면학 타임 — 평소 그 칸의 면학 위치. */
+        data class Study(val session: StudySession, val slot: PlanSlot) : CustomItem() {
+            override val start: Int get() = session.start
+            override val end: Int get() = session.end
+        }
+        /** 조회·식사·자습처럼 '다음 것'을 기다리는 구간. */
+        data class Rest(override val start: Int, override val end: Int, val name: String, val accent: Accent) : CustomItem()
+    }
+
+    @Volatile private var customDays: Map<LocalDate, CustomDay>? = null
+
+    fun installCustomDays(byDate: Map<LocalDate, CustomDay>) {
+        customDays = byDate
+    }
+
+    fun customDaysInstalled(): Boolean = customDays != null
+
+    fun customDay(date: LocalDate): CustomDay? = customDays?.get(date)
+
+    private fun customBlocks(date: LocalDate, day: CustomDay, placeFor: (PlanSlot) -> StudyPlace?): List<Block> {
+        val startOfDay = date.atStartOfDay()
+        fun at(minutes: Int): LocalDateTime = startOfDay.plusMinutes(minutes.toLong())
+        val lessons = installedWeek?.lessons
+        // 과목이 없는 시간표 칸은 빼고, 겹치면 먼저 시작한 것을 남깁니다.
+        val items = day.items.filter { it.end > it.start }.filter { it !is CustomItem.Period || lessons?.get(it.weekday)?.get(it.period) != null }
+            .sortedWith(compareBy({ it.start }, { it.end }))
+            .fold(mutableListOf<CustomItem>()) { acc, item -> if (acc.isEmpty() || item.start >= acc.last().end) acc += item; acc }
+
+        fun next(item: CustomItem): NextUp? = when (item) {
+            is CustomItem.Period -> NextUp.LessonNext(item.period, lessons!!.getValue(item.weekday).getValue(item.period))
+            is CustomItem.Event -> NextUp.LessonNext(0, item.lesson())
+            is CustomItem.Study -> NextUp.StudyNext(item.session, placeFor(item.slot))
+            is CustomItem.Rest -> null
+        }
+        fun nextName(item: CustomItem): String = when (item) {
+            is CustomItem.Period -> "${item.period}교시"
+            is CustomItem.Event -> item.label ?: item.title
+            is CustomItem.Study -> item.session.name.removePrefix("면학 ")
+            is CustomItem.Rest -> item.name
+        }
+
+        val result = mutableListOf<Block>()
+        if (items.isEmpty()) return listOf(Block(BlockKind.BlankKind, at(0), at(24 * 60)))
+        if (items.first().start > 0) result += Block(BlockKind.BlankKind, at(0), at(items.first().start))
+        items.forEachIndexed { i, item ->
+            val following = items.getOrNull(i + 1)
+            // 다음 칸이 '기다리는 구간'이면 그다음 실제 칸을 가리킵니다(점심 → 5교시).
+            val target = items.drop(i + 1).firstOrNull { it !is CustomItem.Rest }
+            result += when (item) {
+                is CustomItem.Period -> Block(BlockKind.LessonKind(item.period, lessons!!.getValue(item.weekday).getValue(item.period)), at(item.start), at(item.end))
+                is CustomItem.Event -> Block(BlockKind.LessonKind(0, item.lesson()), at(item.start), at(item.end))
+                is CustomItem.Study -> Block(BlockKind.StudyKind(item.session, placeFor(item.slot)), at(item.start), at(item.end))
+                is CustomItem.Rest -> Block(
+                    BlockKind.GapKind(Gap(item.name, item.name, target?.let { nextName(it) + "까지" } ?: "종료까지", target?.let(::next), item.accent)),
+                    at(item.start), at(item.end),
+                )
+            }
+            if (following != null && following.start > item.end) {
+                val nextUp = (following.takeIf { it !is CustomItem.Rest } ?: target)
+                result += Block(
+                    BlockKind.GapKind(Gap(day.gapName, day.gapName, nextName(following) + "까지", nextUp?.let(::next), Accent.BREAK_TIME)),
+                    at(item.end), at(following.start),
+                )
+            }
+        }
+        if (items.last().end < 24 * 60) result += Block(BlockKind.BlankKind, at(items.last().end), at(24 * 60))
+        return result
     }
 
     // ---------- 시험 날 ----------
@@ -883,6 +1001,7 @@ object Timetable {
     private fun baseBlocks(date: LocalDate, placeFor: (PlanSlot) -> StudyPlace?): List<Block> {
         // 시험 날은 시간표·수업·0타임·평소 면학 블록을 통째로 시험 일과로 바꿉니다. 외출·귀가·심야면학은 이 뒤 단계가 그대로 얹습니다.
         examDay(date)?.let { return examBlocks(date, it, placeFor) }
+        customDay(date)?.let { return customBlocks(date, it, placeFor) }
         val startOfDay = date.atStartOfDay()
         fun at(minutes: Int): LocalDateTime = startOfDay.plusMinutes(minutes.toLong())
 
@@ -1044,6 +1163,10 @@ object Timetable {
 
         return result
     }
+
+    /** 오늘 찾아갈 곳 — 아직 끝나지 않은 일정 중 길찾기를 켠 첫 일정(하는 중이면 그 일정). */
+    fun nextMapBlock(now: LocalDateTime): Block? =
+        blocks(now.toLocalDate()) { null }.firstOrNull { it.mapPlace != null && it.end.isAfter(now) }
 
     fun blockAt(date: LocalDate, time: LocalDateTime, placeFor: (PlanSlot) -> StudyPlace?): Block {
         val all = blocks(date, placeFor)

@@ -27,7 +27,7 @@ enum LiveSegments {
         var i = 0
         while i < blocks.count {
             let b = blocks[i]
-            guard case .lesson(let firstPeriod, let lesson) = b.kind, !lesson.isFree else {
+            guard case .lesson(let firstPeriod, let lesson) = b.kind, !lesson.isFree, lesson.label == nil else {
                 out.append(plain(b)); i += 1; continue
             }
             // 수업 → (쉬는 시간) → 같은 수업 이 이어지는 동안 계속 묶습니다.
@@ -55,7 +55,7 @@ enum LiveSegments {
         switch b.kind {
         case .lesson(let p, let l):
             head = l.isFree ? "공강" : (l.title.isEmpty ? b.statusLabel : l.title)
-            label = l.isFree ? "\(p)교시 공강" : (l.title.isEmpty ? "\(p)교시" : "\(p)교시 \(l.title)")
+            label = l.isFree ? "\(p)교시 공강" : l.periodTitle(p)
         case .study, .outing: head = b.title
         case .exam(let e): head = e.title; label = e.shortLabel
         case .gap, .blank: break

@@ -306,6 +306,31 @@ private object RibbonColors {
     val mint = Color(0xFF5ED6BD)
 }
 
+/** 감긴 천의 한 단 — [rim] 은 접힌 가장자리의 빛, [body] 는 천, [core] 는 안쪽 단 밑으로 들어가는 그늘. */
+private class CoilLayer(val center: Offset, val radius: Float, val rim: Color, val body: Color, val core: Color)
+
+/**
+ * 17 · 감긴 천 (2026-12-22) — 오른쪽 위로 말려 올라가는 비단이 네 단으로 겹칩니다. 겨울방학 버전이라 남보라 밤에서 얼음빛,
+ * 눈빛으로 밝아집니다. 가장 밝은 단은 숫자에 닿지 않는 모서리에만 둡니다 — 흰 숫자 뒤가 밝으면 잘 안 읽힙니다.
+ * 아이폰 VersionLogo 와 같은 값.
+ */
+private object CoilSilk {
+    val base0 = Color(0xFF1B1147)
+    val base1 = Color(0xFF2A1B78)
+    val shadow = Color(0xFF0C0630)
+
+    /** 바깥(아래)부터 안쪽(위) 순서. */
+    val layers = listOf(
+        CoilLayer(Offset(70f, 16f), 96f, rim = Color(0xFF5A3FC4), body = Color(0xFF35218C), core = Color(0xFF22145F)),
+        CoilLayer(Offset(80f, 12f), 72f, rim = Color(0xFF8E72EE), body = Color(0xFF5A3DC2), core = Color(0xFF38258F)),
+        CoilLayer(Offset(90f, 6f), 50f, rim = Color(0xFF93DDF5), body = Color(0xFF5277DB), core = Color(0xFF3F45B4)),
+        CoilLayer(Offset(98f, -2f), 26.5f, rim = Color(0xFFFFFFFF), body = Color(0xFFDCE6FF), core = Color(0xFFA9BBF5)),
+    )
+}
+
+/** 무늬 구조가 '감긴 천'인 버전 — 새 로고를 그리기 전의 다음 버전도 가장 최근 구조를 씁니다. */
+private fun isCoil(major: Int) = major >= 17
+
 /** 무늬 구조가 '겹친 띠'인 버전. */
 private fun isRibbon(major: Int) = major == 16
 
@@ -448,6 +473,18 @@ private fun SilkVersionLogo(major: Int, size: Dp, modifier: Modifier) {
                 start = Offset(96f, 2f), end = Offset(70f, 26f),
             )
             val ribbonEdges = listOf(tealEdge, amberEdge)
+            // 17 · 감긴 천 — 원마다 가장자리가 밝고 안쪽이 어두운 방사형 그라데이션.
+            val coil = isCoil(major)
+            val coilBase = Brush.linearGradient(
+                listOf(CoilSilk.base0, CoilSilk.base1),
+                start = Offset(10f, 90f), end = Offset(90f, 10f),
+            )
+            val coilBrushes = if (coil) CoilSilk.layers.map {
+                Brush.radialGradient(
+                    0f to it.core, 0.55f to it.core, 0.86f to it.body, 1f to it.rim,
+                    center = it.center, radius = it.radius,
+                )
+            } else emptyList()
             val numberWidth = digits.sumOf { it.width.toDouble() }.toFloat() + (digits.size - 1) * 5f
             val numberScale = minOf(48f / 64f, 72f / numberWidth)
             val numberOrigin = Offset((100f - numberWidth * numberScale) / 2f, (100f - 64f * numberScale) / 2f)
@@ -474,7 +511,15 @@ private fun SilkVersionLogo(major: Int, size: Dp, modifier: Modifier) {
                         drawPath(plate, ink.copy(alpha = 0.035f), style = shadowEdge)
                     }
                     clipPath(plate) {
-                        if (ribbon) {
+                        if (coil) {
+                            drawPath(plate, coilBase)
+                            CoilSilk.layers.forEachIndexed { i, layer ->
+                                // 단마다 왼쪽 아래로 옅은 그림자 — 안쪽 단이 바깥 단 위에 얹힌 깊이.
+                                drawCircle(CoilSilk.shadow, layer.radius, layer.center + Offset(-1.6f, 2f), alpha = 0.28f)
+                                drawCircle(coilBrushes[i], layer.radius, layer.center)
+                                drawCircle(Color.White, layer.radius, layer.center, alpha = 0.28f, style = fineSheen)
+                            }
+                        } else if (ribbon) {
                             drawPath(plate, ribbonBase)
                             drawPath(mintBand, mintBrush)
                             // 띠마다 아래로 옅은 그림자 — 천이 바탕 위에 한 겹씩 얹힌 깊이.
@@ -487,9 +532,10 @@ private fun SilkVersionLogo(major: Int, size: Dp, modifier: Modifier) {
                             drawPath(coolSilk, coolBrush)
                             drawPath(warmSilk, warmBrush)
                         }
-                        drawPath(plate, reflection)
+                        // 감긴 천은 단마다 빛이 있어 넓은 반사와 띠 광택을 겹치지 않습니다.
+                        if (!coil) drawPath(plate, reflection)
                         // 세 겹의 옅은 선 — 날카로운 테두리 대신 가장자리에서 짧게 사라지는 광택입니다.
-                        for (edge in if (ribbon) ribbonEdges else silkEdges) {
+                        for (edge in if (coil) emptyList() else if (ribbon) ribbonEdges else silkEdges) {
                             drawPath(edge, sheen, alpha = 0.04f * sheenStrength, style = softSheen)
                             drawPath(edge, sheen, alpha = 0.07f * sheenStrength, style = middleSheen)
                             drawPath(edge, sheen, alpha = 0.24f * sheenStrength, style = fineSheen)

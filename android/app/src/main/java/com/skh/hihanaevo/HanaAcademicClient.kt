@@ -76,7 +76,8 @@ data class HanaBoardPost(
 )
 
 /** 시험 D-day 카드용 — 오늘(KST) 기준 가장 가까운 미래 시험. */
-data class ExamDday(val name: String, val date: LocalDate, val days: Long)
+/** 홈 '시험까지' 칸·학사일정 카드의 D-day. [label] 은 칸 제목 — 시험이 끝난 방학 무렵엔 방학식·개학으로 바뀝니다(2026-12-19). */
+data class ExamDday(val name: String, val date: LocalDate, val days: Long, val label: String = "시험까지")
 
 /** 포털 게시판 탭 — bmtIdx 값은 캡처된 HTML 기준입니다. */
 enum class BoardCategory(val bmtIdx: Int, val label: String) {
@@ -1107,6 +1108,26 @@ fun examDday(entries: List<HanaScheduleEntry>, today: LocalDate, grade: Int): Ex
     )
 }
 
+/** 기수로 — 학사 달력(올해 학년도)은 오늘의 학년, 그 밖의 포털 시험은 시험 날의 학년으로(3월이 지나면 학년이 오름). */
+fun examDday(entries: List<HanaScheduleEntry>, today: LocalDate, cohort: StudentCohort): ExamDday? {
+    SemesterCalendar.examDday(today, cohort.gradeOn(today))?.let { return it }
+    return examDday(entries.filter { !SemesterCalendar.covers(it.date) && examForGrade(it.name, cohort.gradeOn(it.date)) }, today)
+}
+
+fun homeDday(entries: List<HanaScheduleEntry>, today: LocalDate, cohort: StudentCohort): ExamDday? =
+    SemesterCalendar.examDday(today, cohort.gradeOn(today))
+        ?: SemesterCalendar.breakDday(today, cohort.gradeOn(today))
+        ?: examDday(entries.filter { !SemesterCalendar.covers(it.date) && examForGrade(it.name, cohort.gradeOn(it.date)) }, today)
+
+/**
+ * 홈 칸·학사일정 카드가 쓰는 D-day — 내 학년 시험이 남았으면 시험, 2학기 시험이 다 끝났으면 겨울방학식, 방학식 날부터는 개학
+ * ([SemesterCalendar.breakDday]), 그 뒤엔 포털의 다음 시험. 귀가 일정 같은 시험 전용 자리는 [examDday] 를 그대로 씁니다.
+ */
+fun homeDday(entries: List<HanaScheduleEntry>, today: LocalDate, grade: Int): ExamDday? =
+    SemesterCalendar.examDday(today, grade)
+        ?: SemesterCalendar.breakDday(today, grade)
+        ?: examDday(entries.filter { !SemesterCalendar.covers(it.date) && examForGrade(it.name, grade) }, today)
+
 /** "기말고사(1,2)" 처럼 괄호에 학년이 있으면 내 학년이 들었는지, 없으면 모든 학년. */
 private fun examForGrade(name: String, grade: Int): Boolean {
     val note = Regex("""\(([^)]*)\)""").find(name)?.groupValues?.get(1) ?: return true
@@ -1328,6 +1349,10 @@ fun filterSupervisionByGrade(entries: List<HanaScheduleEntry>, selected: Int): L
     }
     return result
 }
+
+/** 기수로 — 날마다 그날의 학년 감독만(2월의 감독과 3월의 감독은 학년이 다름). */
+fun filterSupervisionByCohort(entries: List<HanaScheduleEntry>, cohort: StudentCohort): List<HanaScheduleEntry> =
+    entries.groupBy { it.date }.flatMap { (date, day) -> filterSupervisionByGrade(day, cohort.gradeOn(date)) }
 
 /**
  * [entries] 에서 [date] 의 1타임 면학감독 담당 교사를 뽑습니다. 앱·위젯이 같은 규칙을

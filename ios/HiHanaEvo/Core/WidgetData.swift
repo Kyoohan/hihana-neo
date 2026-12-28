@@ -26,7 +26,7 @@ struct WidgetData: Codable, Equatable {
         let week = JSONCache.read(TimetableWeek.self, "timetable_latest")?.value
         let midnightRaw = JSONCache.read([String: [Schedule.MidnightBooking]].self, "midnight_schedule")?.value ?? [:]
         let all = PlaceStore.all()
-        return Schedule.Context(
+        var ctx = Schedule.Context(
             week: week,
             holidays: Dictionary(uniqueKeysWithValues: holidays.compactMap { k, v in LocalDate(iso: k).map { ($0, v) } }),
             placeFor: { date, slot in all[date.iso]?[slot.rawValue].flatMap(StudyPlace.init(storageValue:)) ?? slot.defaultPlace },
@@ -35,6 +35,11 @@ struct WidgetData: Codable, Equatable {
             outings: outings,
             // 시험 날 일과 — 하드코딩 시험 기간과 앱이 받아 둔 개별 공지의 내 시험(공유 캐시)으로 앱과 같게.
             exams: ExamPlan.load(grade: Prefs.shared.studentGrade))
+        // 단축 수업·방학 일과 — 앱과 같은 공유 저장소(잔류 여부·방학 일정)로 위젯이 보는 며칠만 계산합니다.
+        let today = LocalDate.today()
+        let base = ctx
+        ctx.customDays = WinterStore.shared.days(cohort: Prefs.shared.cohort, from: today.adding(days: -1), to: today.adding(days: 8), isRestDay: base.isRestDay)
+        return ctx
     }
 }
 

@@ -172,10 +172,25 @@ enum StudyPlace: Equatable, Codable {
 struct Lesson: Equatable, Codable {
     let subject: String
     let room: String?
+    /// 교시 대신 보여 줄 이름 — 행사("학술제")·방학 일정처럼 교시 번호가 없는 칸(2026-12-19, 안드로이드 Lesson.label 과 같음).
+    /// 있으면 상태 줄이 "N교시 수업 중" 대신 이 이름이고 교시 번호는 쓰지 않습니다.
+    var label: String? = nil
+    /// 네이버 지도로 찾아갈 수 있는 학교 밖 장소 이름 — 방학 일정에서 길찾기를 켠 것만(교실·지정석은 nil).
+    var mapPlace: String? = nil
 
     static let free = Lesson(subject: "공강", room: nil)
 
-    var isFree: Bool { room == nil }
+    /// 공강 — 교실이 없는 평소 수업. 행사·방학 일정은 장소를 몰라도 공강이 아닙니다.
+    var isFree: Bool { room == nil && label == nil }
+
+    /// "3교시" 또는 [label].
+    func periodLabel(_ period: Int) -> String { label ?? "\(period)교시" }
+
+    /// "3교시 국어" · "8–9교시 학급특색활동" — 이름과 제목이 같으면("담임시간") 한 번만.
+    func periodTitle(_ period: Int, separator: String = " ") -> String {
+        let head = periodLabel(period)
+        return head == title || title.isEmpty ? head : "\(head)\(separator)\(title)"
+    }
 
     /// 포털 과목명은 "스포츠 생활1(남)(5반) 김응주 /" 처럼 끝에 선생님과 빗금이 붙어 옵니다 — 그걸 뗀 과목명.
     var title: String { split.title }
@@ -236,7 +251,7 @@ enum NextUp: Equatable {
 
     var period: Int? {
         switch self {
-        case .lesson(let p, _): p
+        case .lesson(let p, let l): l.label == nil ? p : nil
         case .exam(let e): e.period
         case .study: nil
         }
@@ -335,7 +350,7 @@ struct Block: Equatable, Identifiable {
 
     var statusLabel: String {
         switch kind {
-        case .lesson(let p, let l): l.isFree ? "\(p)교시 · 공강" : "\(p)교시 수업 중"
+        case .lesson(let p, let l): l.label ?? (l.isFree ? "\(p)교시 · 공강" : "\(p)교시 수업 중")
         case .study(let s, _): s.name
         case .gap(let g): g.label
         case .outing(let o): (o.overnight ? "외박" : "외출") + (o.pending ? " · 승인 대기" : "")
@@ -369,6 +384,9 @@ struct Block: Equatable, Identifiable {
         case .blank: nil
         }
     }
+
+    /// 네이버 지도로 찾아갈 장소(Lesson.mapPlace).
+    var mapPlace: String? { if case .lesson(_, let l) = kind { l.mapPlace } else { nil } }
 
     var isBlank: Bool { if case .blank = kind { true } else { false } }
     var isGap: Bool { if case .gap = kind { true } else { false } }

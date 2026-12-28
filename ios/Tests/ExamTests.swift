@@ -242,3 +242,19 @@ final class ExamTests: XCTestCase {
         XCTAssertEqual(card(d(2026, 12, 13), 19)?.later.map(\.date), [d(2026, 12, 15), d(2026, 12, 17)])
     }
 }
+
+/// 시험이 끝난 뒤 홈 D-day — 겨울방학식, 방학식 날부터 개학(2026-12-19 요청).
+final class BreakDdayTests: XCTestCase {
+    private func d(_ y: Int, _ m: Int, _ day: Int) -> LocalDate { LocalDate(year: y, month: m, day: day) }
+
+    func testExamFirstThenBreakThenTerm() {
+        XCTAssertEqual(homeDday([], today: d(2026, 12, 14), grade: 2)?.label, "시험까지")
+        let after = homeDday([], today: d(2026, 12, 19), grade: 2)
+        XCTAssertEqual(after, ExamDday(name: "겨울방학식", date: d(2027, 1, 11), days: 23, label: "방학식까지"))
+        XCTAssertEqual(homeDday([], today: d(2027, 1, 10), grade: 1)?.days, 1)
+        XCTAssertEqual(homeDday([], today: d(2027, 1, 11), grade: 2), ExamDday(name: "개학", date: d(2027, 3, 2), days: 50, label: "개학까지"))
+        XCTAssertEqual(homeDday([], today: d(2027, 3, 2), grade: 2)?.days, 0)
+        XCTAssertNil(breakDday(today: d(2027, 3, 3), grade: 2))
+        XCTAssertNil(breakDday(today: d(2026, 12, 19), grade: 3))
+    }
+}

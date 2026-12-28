@@ -526,7 +526,7 @@ private fun HiHanaEvoAppContent(
     var homeWidgetTheme by remember { mutableStateOf(PlanStore.THEME_SYSTEM) }
     var homeWidgetAccent by remember { mutableStateOf(PlanStore.WIDGET_ACCENT_KIND) }
     var widgetKindColors by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
-    var studentGrade by remember { mutableStateOf(PlanStore.DEFAULT_STUDENT_GRADE) }
+    var studentCohort by remember { mutableStateOf(StudentCohort.ofGrade(PlanStore.DEFAULT_STUDENT_GRADE, PlanStore.today())) }
     // 추적할 급식 알레르기 — 설정에서 바꾸면 앱 배지·대시보드·위젯에 함께 반영됩니다.
     var allergyCodes by remember { mutableStateOf(DEFAULT_ALLERGY_CODES) }
     // 1타임 면학감독 교사 — 캐시된 학사일정에서 읽어 "오늘 남은 일정"의 면학실 행에 붙입니다.
@@ -652,10 +652,12 @@ private fun HiHanaEvoAppContent(
     LaunchedEffect(UserAgendaStore.revision.intValue) { userAgenda = withContext(Dispatchers.IO) { UserAgendaStore.items(context) } }
     // 일정 추가·수정 화면 — (고칠 일정 또는 null, 새 일정의 날).
     var editingUserEvent by remember { mutableStateOf<Pair<UserEvent?, LocalDate>?>(null) }
-    val agendaExtras = remember(boardAgenda, userAgenda, classroomSnapshot, classroomHidden, studentGrade) {
+    // 방학 시간표(잔류 여부·방학 일정) — 홈의 잔류 질문 카드, 시간표 화면의 단추에서.
+    var showingVacation by remember { mutableStateOf(false) }
+    val agendaExtras = remember(boardAgenda, userAgenda, classroomSnapshot, classroomHidden, studentCohort) {
         // 숨긴 수업의 공지에서 뽑은 일정(cr:<글 id>:n)도 뺍니다. 다른 학년 대상 일정(1학년 수행평가 등)도 뺍니다.
         val hiddenPosts = ClassroomStore.snapshot.value?.posts?.filter { it.courseId in classroomHidden }?.map { it.id }?.toSet().orEmpty()
-        boardAgenda.filter { it.forGrade(studentGrade) }
+        boardAgenda.filter { it.forCohort(studentCohort) }
             .filterNot { it.source == AgendaSource.CLASSROOM && it.id.removePrefix("cr:").substringBefore(':') in hiddenPosts } +
             (classroomSnapshot?.agenda() ?: emptyList()) +
             userAgenda
@@ -716,6 +718,8 @@ private fun HiHanaEvoAppContent(
         HomeStaySchedule.refresh(context)
         // 시험 날도 — 학사 달력의 시험 기간과 받아 둔 내 시험으로 그날 일과를 시험 일과로(전날 1타임 자리가 자습 자리).
         runCatching { ExamSchedule.refresh(context) }
+        // 기말고사 뒤 단축 수업·방학 일과도 — 학년·잔류 여부·방학 일정으로(귀가 기간의 공휴일을 쓰므로 그 뒤에).
+        runCatching { WinterSchedule.refresh(context) }
         // 외출·외박도 — 그동안의 일과 대신 외출 블록이 홈·위젯에.
         OutingSchedule.refresh(context)
         weekday1Supervisor = weekday1SupervisionTeachers(
@@ -742,7 +746,7 @@ private fun HiHanaEvoAppContent(
         try {
             scheduleEntries = HanaAcademicRepository.schedule(context, force)
             // 새 학사일정에 귀가·귀교가 생기거나 바뀌었으면 Now Bar·위젯도 바로 맞춥니다.
-            if (HomeStaySchedule.install(context, scheduleEntries, PlanStore.studentGrade(context))) {
+            if (HomeStaySchedule.install(context, scheduleEntries, PlanStore.cohort(context))) {
                 HiHanaEvoWidget().updateAll(context)
                 runCatching { LiveActivity.update(context) }
             }
@@ -1044,7 +1048,7 @@ private fun HiHanaEvoAppContent(
         homeWidgetTheme = PlanStore.homeWidgetTheme(context)
         homeWidgetAccent = PlanStore.homeWidgetAccent(context)
         widgetKindColors = PlanStore.widgetKindColors(context)
-        studentGrade = PlanStore.studentGrade(context)
+        studentCohort = PlanStore.cohort(context)
         allergyCodes = PlanStore.allergyCodes(context)
 
         // 급식은 공개 엔드포인트라 로그인 없이도 갱신합니다 — 실패해도 앱 실행을 막지 않습니다.
@@ -1375,7 +1379,7 @@ private fun HiHanaEvoAppContent(
     LaunchedEffect(showingAccountSheet, tourKind) {
         if (showingAccountSheet || tourKind != null) return@LaunchedEffect
         // 투어 로그인 화면에서 학년을 골랐을 수 있습니다.
-        studentGrade = PlanStore.studentGrade(context)
+        studentCohort = PlanStore.cohort(context)
         val now = HanaCredentialStore.hasCredentials(context)
         val idNow = HanaCredentialStore.memId(context)?.takeIf { now }
         // 다른 학생 아이디로 바꿔 저장했으면 새로 연동한 것과 같이 다룹니다 (2026-12-02 점검).
@@ -1471,7 +1475,7 @@ private fun HiHanaEvoAppContent(
     // 상태를 구분하기 위한 값 — 이게 없으면 로딩 중에도 "오늘 일정이 모두 끝났습니다"라는
     // 잘못된 문구가 떠서, 앱이 멈춘 것처럼(화면이 빈 것처럼) 보이는 원인이 됐습니다.
     val hasTimetable = remember(timetableRevision) { Timetable.fetchedWeek() != null }
-    val todayBlocks = remember(today, places, timetableRevision, MidnightSchedule.revision, HomeStaySchedule.revision, OutingSchedule.revision, ExamSchedule.revision) {
+    val todayBlocks = remember(today, places, timetableRevision, MidnightSchedule.revision, HomeStaySchedule.revision, OutingSchedule.revision, ExamSchedule.revision, WinterSchedule.revision) {
         Timetable.blocks(today) { places[it] }
     }
     // 귀가 기간 안내 — 귀가일 17:50(휴일 13:30) 뒤, 그 사이 날, 귀교일 밤 9시 전에만 (revision 을 읽어 설치가 바뀌면 다시 계산).
@@ -1667,7 +1671,10 @@ private fun HiHanaEvoAppContent(
                     Icon(AppIcons.Search, contentDescription = "클래스룸 검색")
                 }
             }
-            TabIndex.SCHEDULE -> if (!axisMode || scheduleSubTab == 1) TabButton("캘린더로", {
+            // 시간표 화면 — 기말고사 뒤부터 방학 끝까지 '방학 시간표'(잔류·방학 일정) 단추.
+            TabIndex.SCHEDULE -> if (scheduleSubTab == 0 && !today.isAfter(WinterPlan.vacationEnd)) TabButton("방학 시간표", { showingVacation = true }) {
+                Icon(AppIcons.Edit, contentDescription = "방학 시간표")
+            } else if (!axisMode || scheduleSubTab == 1) TabButton("캘린더로", {
                 scope.launch {
                     if (scheduleEntries.isEmpty()) loadSchedule(false)
                     if (!ScheduleExport.share(context, scheduleEntries)) toast("내보낼 학사일정이 없습니다")
@@ -1707,7 +1714,7 @@ private fun HiHanaEvoAppContent(
                 scheduleLoading = scheduleLoading,
                 scheduleError = scheduleError,
                 onRetrySchedule = { scope.launch { loadSchedule(true) } },
-                studentGrade = studentGrade,
+                studentCohort = studentCohort,
                 boardCategoryIndex = boardCategoryIndex,
                 onBoardCategoryChange = { index ->
                     boardCategoryIndex = index
@@ -1752,7 +1759,7 @@ private fun HiHanaEvoAppContent(
                 scheduleLoading = scheduleLoading,
                 scheduleError = scheduleError,
                 onRetrySchedule = { scope.launch { loadSchedule(true) } },
-                studentGrade = studentGrade,
+                studentCohort = studentCohort,
                 boardCategoryIndex = boardCategoryIndex,
                 onBoardCategoryChange = {},
                 boardPosts = boardPosts,
@@ -2060,7 +2067,7 @@ private fun HiHanaEvoAppContent(
                     scheduleLoading = scheduleLoading,
                     scheduleError = scheduleError,
                     onRetrySchedule = { scope.launch { loadSchedule(true) } },
-                    studentGrade = studentGrade,
+                    studentCohort = studentCohort,
                     boardCategoryIndex = boardCategoryIndex,
                     onBoardCategoryChange = { index ->
                         boardCategoryIndex = index
@@ -2108,7 +2115,7 @@ private fun HiHanaEvoAppContent(
                     scheduleLoading = scheduleLoading,
                     scheduleError = scheduleError,
                     onRetrySchedule = { scope.launch { loadSchedule(true) } },
-                    studentGrade = studentGrade,
+                    studentCohort = studentCohort,
                     boardCategoryIndex = boardCategoryIndex,
                     onBoardCategoryChange = { index ->
                         boardCategoryIndex = index
@@ -2210,7 +2217,7 @@ private fun HiHanaEvoAppContent(
                         scheduleLoading = scheduleLoading,
                         scheduleError = scheduleError,
                         onRetrySchedule = { scope.launch { loadSchedule(true) } },
-                        studentGrade = studentGrade,
+                        studentCohort = studentCohort,
                         boardCategoryIndex = boardCategoryIndex,
                         onBoardCategoryChange = {},
                         boardPosts = boardPosts,
@@ -2301,6 +2308,7 @@ private fun HiHanaEvoAppContent(
                 }
 
                 else -> TodayDashboard(
+                    onOpenVacation = { showingVacation = true },
                     today = today,
                     hasTimetable = hasTimetable,
                     currentBlock = currentBlock,
@@ -2337,7 +2345,7 @@ private fun HiHanaEvoAppContent(
                     boardPosts = homeBoardPosts,
                     isLoadingBoard = homeBoardLoading,
                     boardCategoryLabel = BoardCategory.STUDENT_NOTICE.label,
-                    studentGrade = studentGrade,
+                    studentCohort = studentCohort,
                     needsAccount = !hasCredentials,
                     onConnectAccount = { showingAccountSheet = true },
                     onOpenAlim = { openAlim(it) },
@@ -2394,12 +2402,13 @@ private fun HiHanaEvoAppContent(
                 TimeAxisScreen(
                     resetTick = timelineReset,
                     onAddEvent = { day -> editingUserEvent = null to day },
+                    onOpenVacation = if (!today.isAfter(WinterPlan.vacationEnd)) ({ showingVacation = true }) else null,
                     today = today,
                     now = now,
                     kindColors = remember(widgetKindColors) { WidgetKindColors.resolve(widgetKindColors) },
                     mealDays = mealDays,
                     schedule = scheduleEntries,
-                    studentGrade = studentGrade,
+                    studentCohort = studentCohort,
                     agendaExtras = agendaExtras,
                     boardPosts = homeBoardPosts,
                     classroom = classroomSnapshot.takeIf { classroomConnected },
@@ -2449,6 +2458,9 @@ private fun HiHanaEvoAppContent(
             onOpenAlim = { if (overlayPanel) panelOpen = false; openAlimScreen() },
             onOpenSettings = { if (overlayPanel) panelOpen = false; settingsStartPage = null; showingSettings = true },
             onOpenSearch = { if (overlayPanel) panelOpen = false; showingUnifiedSearch = true },
+            onOpenWeather = { if (overlayPanel) panelOpen = false; axisWeather = true },
+            onOpenPenalty = { if (overlayPanel) panelOpen = false; showingPenalty = true },
+            onOpenHanaNews = { if (overlayPanel) panelOpen = false; showingHanaNews = true },
             showDev = false,
             // 콘텐츠 위에 겹쳐 뜰 땐 뒤 글자가 비치지 않게 불투명하게.
             opaque = overlayPanel,
@@ -2457,7 +2469,7 @@ private fun HiHanaEvoAppContent(
         )
     }
     // 오른쪽 위 버튼 섬 하나 — [알리미 · 새로고침 · 설정], 새로고침이 가운데. 헤더가 펼쳐져 있을 땐 배경 없이,
-    // 접히면 콘텐츠 위에 뜬 글래스 알약이 됩니다. 학사시스템 연동(계정)은 설정 → 계정·학년으로 옮겼습니다.
+    // 접히면 콘텐츠 위에 뜬 글래스 알약이 됩니다. 학사시스템 연동(계정)은 설정 → 계정·기수로 옮겼습니다.
     // 타임라인 칸은 자기 머리(날짜·배율)가 있어 홈의 섬을 숨깁니다.
     // 폰 홈의 버튼 섬 — [검색 · 알리미 · 설정] 만 오른쪽 끝에. 새로고침은 끌어내리기 하나로만 합니다(버튼이 없으니 날짜가 제목 옆에 들어감).
     if (!large) OneUiActionPill(
@@ -2553,12 +2565,13 @@ private fun HiHanaEvoAppContent(
                 TimeAxisScreen(
                     resetTick = timelineReset,
                     onAddEvent = { day -> editingUserEvent = null to day },
+                    onOpenVacation = if (!today.isAfter(WinterPlan.vacationEnd)) ({ showingVacation = true }) else null,
                     today = today,
                     now = now,
                     kindColors = remember(widgetKindColors) { WidgetKindColors.resolve(widgetKindColors) },
                     mealDays = mealDays,
                     schedule = scheduleEntries,
-                    studentGrade = studentGrade,
+                    studentCohort = studentCohort,
                     agendaExtras = agendaExtras,
                     boardPosts = homeBoardPosts,
                     classroom = classroomSnapshot.takeIf { classroomConnected },
@@ -2663,7 +2676,7 @@ private fun HiHanaEvoAppContent(
                 hasCredentials = true
                 accountId = HanaCredentialStore.memId(context)
                 scope.launch {
-                    studentGrade = PlanStore.studentGrade(context)
+                    studentCohort = PlanStore.cohort(context)
                     runCatching { syncFromHana() }
                     runCatching { loadSchedule(true) }
                     runCatching { loadBoard(true) }
@@ -2821,7 +2834,7 @@ private fun HiHanaEvoAppContent(
     if (showingUnifiedSearch) {
         UnifiedSearchScreen(
             schedule = scheduleEntries,
-            studentGrade = studentGrade,
+            studentCohort = studentCohort,
             agendaExtras = agendaExtras,
             classroom = classroomSnapshot,
             alims = alimList,
@@ -2903,6 +2916,8 @@ private fun HiHanaEvoAppContent(
         UserEventScreen(edit = event, initialDate = day, onDismiss = { editingUserEvent = null })
     }
 
+    if (showingVacation) VacationScreen(onDismiss = { showingVacation = false })
+
     webPage?.let { page ->
         BoardDetailScreen(
             url = page.url,
@@ -2942,12 +2957,12 @@ private fun HiHanaEvoAppContent(
             },
             hasBackgroundPhoto = hasBackgroundPhoto,
             onBackgroundChanged = onBackgroundChanged,
-            studentGrade = studentGrade,
-            onStudentGradeChange = { grade ->
-                studentGrade = grade
+            studentCohort = studentCohort,
+            onStudentCohortChange = { cohort ->
+                studentCohort = cohort
                 scope.launch {
-                    PlanStore.setStudentGrade(context, grade)
-                    // 학년이 바뀌면 오늘 탭 감독 줄과 위젯을 새 학년 기준으로 다시 계산합니다.
+                    PlanStore.setStudentCohort(context, cohort.number)
+                    // 기수가 바뀌면 오늘 탭 감독 줄·귀가·방학 일과와 위젯을 새 기수 기준으로 다시 계산합니다.
                     syncEverywhere()
                 }
             },
@@ -3094,8 +3109,8 @@ private fun SettingsScreen(
     onAppThemeChange: (String) -> Unit,
     hasBackgroundPhoto: Boolean,
     onBackgroundChanged: () -> Unit,
-    studentGrade: Int,
-    onStudentGradeChange: (Int) -> Unit,
+    studentCohort: StudentCohort,
+    onStudentCohortChange: (StudentCohort) -> Unit,
     allergyCodes: Set<Int>,
     onAllergyCodesChange: (Set<Int>) -> Unit,
     widgetTheme: String,
@@ -3146,7 +3161,8 @@ private fun SettingsScreen(
                 OneUiGroupColumn {
                     SettingsCategoryRow(
                         page = SettingsPage.ACCOUNT,
-                        summary = if (connected) "하이하나 계정 연결됨 · ${studentGrade}학년" else "로그인이 필요합니다 · ${studentGrade}학년",
+                        summary = (if (connected) "하이하나 계정 연결됨 · " else "로그인이 필요합니다 · ") +
+                            "${studentCohort.label} ${studentCohort.gradeOn(PlanStore.today())}학년",
                         onClick = { page = SettingsPage.ACCOUNT },
                     )
                 }
@@ -3266,18 +3282,27 @@ private fun SettingsScreen(
                 )
                 OneUiDivider()
                 Column(Modifier.padding(horizontal = OneUi.RowPadding, vertical = 14.dp)) {
-                    Text("학년", style = MaterialTheme.typography.bodyLarge)
+                    Text("기수", style = MaterialTheme.typography.bodyLarge)
                     Spacer(Modifier.height(10.dp))
-                    // 좁은 화면·큰 글꼴에서 '3 학년'이 잘리지 않게 넘치면 다음 줄로.
+                    // 기수는 바뀌지 않고 학년만 3월 1일에 오릅니다 — 칩에 지금 학년을 함께 적어 고르기 쉽게(16기 · 2학년).
+                    // 좁은 화면·큰 글꼴에서 잘리지 않게 넘치면 다음 줄로.
+                    val todayForCohort = PlanStore.today()
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        (1..3).forEach { grade ->
+                        Cohort.enrolled(todayForCohort).reversed().forEach { number ->
+                            val cohort = StudentCohort(number)
                             OneUiChip(
-                                selected = studentGrade == grade,
-                                onClick = { onStudentGradeChange(grade) },
-                                label = "$grade 학년",
+                                selected = studentCohort == cohort,
+                                onClick = { onStudentCohortChange(cohort) },
+                                label = "${cohort.label} · ${cohort.gradeOn(todayForCohort)}학년",
                             )
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "학년은 3월 1일에 저절로 올라갑니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = onPageVariantColor(),
+                    )
                 }
             }
                 }
@@ -3783,7 +3808,7 @@ internal fun BackgroundPhotoRows(hasBackgroundPhoto: Boolean, onBackgroundChange
  * 한 번 열면 사라집니다. 새 설정을 넣을 때 그 분류의 [newIn] 을 그 버전으로 바꿉니다(처음 설치는 점 없음).
  */
 private enum class SettingsPage(val title: String, val icon: Int?, val tint: Color, val newIn: String? = null) {
-    ACCOUNT("계정·학년", R.drawable.ic_settings_person, Color(0xFF387AFF)),
+    ACCOUNT("계정·기수", R.drawable.ic_settings_person, Color(0xFF387AFF)),
     DISPLAY("화면", R.drawable.ic_settings_display, Color(0xFFA4D925)),
     PERSONALIZE("개인화", R.drawable.ic_settings_personalize, Color(0xFF14A8B8)),
     WIDGET("위젯", R.drawable.ic_widgets, Color(0xFFEC5881)),

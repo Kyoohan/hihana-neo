@@ -112,12 +112,14 @@ internal fun TodayDashboard(
     /** 게시글·클래스룸에서 온 일정 — 학사일정과 섞어 '일정' 카드에. */
     agendaExtras: List<AgendaItem> = emptyList(),
     onOpenAgenda: (AgendaItem) -> Unit = {},
+    /** 방학 시간표 열기 — 잔류 질문 카드에서 고른 뒤. */
+    onOpenVacation: () -> Unit = {},
     /** 지금 시각 — '오늘 브리프'의 자리(오전엔 '지금' 아래, 그 뒤엔 '오늘 남은 일정' 아래)를 정합니다. */
     now: LocalDateTime = LocalDateTime.now(PlanStore.seoulZone), // 부르는 쪽과 같은 서울 기준 (2026-12-02 점검)
     boardPosts: List<HanaBoardPost>,
     isLoadingBoard: Boolean,
     boardCategoryLabel: String,
-    studentGrade: Int,
+    studentCohort: StudentCohort,
     /** 학사시스템 계정이 없을 때 — '지금' 카드가 연동 안내가 되고 탭하면 [onConnectAccount]. */
     needsAccount: Boolean,
     onConnectAccount: () -> Unit,
@@ -189,7 +191,7 @@ internal fun TodayDashboard(
     }
     // 오늘 브리프 — 학사·클래스룸·게시판에서 오늘에 걸친 일정을 한 장에(오늘 일정이 있을 때만). 오전(평일 12:10, 주말 13:30 전)엔
     // '지금' 바로 아래, 그 뒤엔 '오늘 남은 일정' 아래로 내려갑니다.
-    val briefItems = remember(schedule, studentGrade, agendaExtras, today) { todayBrief(schedule, studentGrade, agendaExtras, today) }
+    val briefItems = remember(schedule, studentCohort, agendaExtras, today) { todayBrief(schedule, studentCohort, agendaExtras, today) }
     // 데일리 브리핑(AI)이 있으면 오늘 일정이 없어도 카드를 둡니다 — 이번 주에 챙길 것이 있으니까요.
     val morningBrief = MorningBrief.current.value?.takeIf { it.date == today }
     val briefShown = briefItems.isNotEmpty() || morningBrief != null
@@ -247,7 +249,11 @@ internal fun TodayDashboard(
             // 데일리 브리핑은 맨 위('지금' 위)거나, 이미 봤고 12:10 이 지났으면 맨 아래(날씨·시험 줄 밑).
             BentoHome(
                 wide = lanes > 1,
-                top = { if (dailyBriefTop) briefSlot(Modifier) },
+                top = {
+                    // 기말고사 뒤 — 겨울방학 잔류를 아직 안 골랐으면 맨 위에서 묻습니다.
+                    WinterStayCard(today, onChosen = onOpenVacation)
+                    if (dailyBriefTop) briefSlot(Modifier)
+                },
                 today = today,
                 now = now,
                 currentBlock = currentBlock,
@@ -263,7 +269,7 @@ internal fun TodayDashboard(
                 isLoadingMeals = isLoadingMeals,
                 todayAgenda = briefItems,
                 schedule = schedule,
-                studentGrade = studentGrade,
+                studentCohort = studentCohort,
                 agendaExtras = agendaExtras,
                 boardPosts = boardPosts,
                 classroom = classroom,
@@ -639,7 +645,7 @@ private fun AlimMiniCard(
 private fun ScheduleMiniCard(
     schedule: List<HanaScheduleEntry>,
     today: LocalDate,
-    studentGrade: Int,
+    studentCohort: StudentCohort,
     isLoading: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -652,9 +658,9 @@ private fun ScheduleMiniCard(
     skipToday: Boolean = false,
 ) {
     // 시험 D-day 와 앞 3건은 일정·날짜·학년이 바뀔 때만 — 재구성마다 전체 일정을 거르고 정렬하면 이 카드 하나에 10ms 가 들었습니다.
-    val exam = remember(schedule, today, studentGrade) { examDday(schedule, today, studentGrade) }
-    val visible = remember(schedule, today, studentGrade, extras, skipToday) {
-        Agenda.merge(schedule, studentGrade, extras, today).filter { !skipToday || it.daysFrom(today) != 0L }.take(3)
+    val exam = remember(schedule, today, studentCohort) { examDday(schedule, today, studentCohort) }
+    val visible = remember(schedule, today, studentCohort, extras, skipToday) {
+        Agenda.merge(schedule, studentCohort, extras, today).filter { !skipToday || it.daysFrom(today) != 0L }.take(3)
     }
     DashboardCard(title = "일정", icon = painterResource(R.drawable.ic_academic), onCardClick = onClick, modifier = modifier) {
         exam?.takeIf { showExam }?.let { exam ->

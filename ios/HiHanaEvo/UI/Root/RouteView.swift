@@ -15,6 +15,8 @@ struct RouteView: View {
             MealRoute(date: date, meal: meal)
         case .timetable:
             TimetableView().navigationTitle("시간표")
+        case .vacation:
+            VacationView()
         case .settings(nil):
             SettingsRootView().navigationTitle("설정")
         case .settings(let page?):
@@ -144,6 +146,7 @@ struct RouteView: View {
         case .privacy: "개인정보 보호"
         case .licenses: "오픈소스 라이선스"
         case .legal: "법적 고지"
+        case .vacation: "방학 시간표"
         }
     }
 }

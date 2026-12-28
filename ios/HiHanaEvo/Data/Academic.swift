@@ -48,7 +48,10 @@ struct HanaBoardPost: Codable, Equatable, Hashable, Identifiable {
 }
 
 /// 시험 D-day — 오늘 기준 가장 가까운 미래 시험.
-struct ExamDday: Equatable { let name: String; let date: LocalDate; let days: Int }
+/// 홈 '시험까지' 칸·학사일정 카드의 D-day. `label` 은 칸 제목 — 시험이 끝난 방학 무렵엔 방학식·개학으로 바뀝니다(2026-12-19).
+struct ExamDday: Equatable {
+    let name: String; let date: LocalDate; let days: Int; var label = "시험까지"
+}
 
 /// 포털 게시판 탭.
 enum BoardCategory: Int, CaseIterable, Identifiable, Codable {
@@ -565,6 +568,20 @@ func examDday(_ entries: [HanaScheduleEntry], today: LocalDate, grade: Int) -> E
     return examDday(entries.filter { !SemesterCalendar.covers($0.date) }, today: today)
 }
 
+/// 홈 칸·학사일정 카드가 쓰는 D-day — 내 학년 시험이 남았으면 시험, 2학기 시험이 다 끝났으면 겨울방학식, 방학식 날부터는 개학
+/// (`SemesterCalendar.breakDday`), 그 뒤엔 포털의 다음 시험. 귀가 일정 같은 시험 전용 자리는 `examDday` 를 그대로 씁니다.
+func homeDday(_ entries: [HanaScheduleEntry], today: LocalDate, grade: Int) -> ExamDday? {
+    if SemesterCalendar.nextExamTerm(from: today, grade: grade) != nil { return examDday(entries, today: today, grade: grade) }
+    return breakDday(today: today, grade: grade) ?? examDday(entries, today: today, grade: grade)
+}
+
+/// 겨울방학식·개학 D-day(`SemesterCalendar.breakTarget`).
+func breakDday(today: LocalDate, grade: Int) -> ExamDday? {
+    SemesterCalendar.breakTarget(today: today, grade: grade).map {
+        ExamDday(name: $0.name, date: $0.date, days: LocalDate.days(from: today, to: $0.date), label: $0.label)
+    }
+}
+
 /// 포털 학사일정의 중간·기말고사 중 오늘 이후 가장 가까운 것 — '다짐고사' 같은 다른 고사는 대상이 아닙니다.
 func examDday(_ entries: [HanaScheduleEntry], today: LocalDate) -> ExamDday? {
     entries.filter { AcademicAPI.isExamName($0.name) }
@@ -697,6 +714,14 @@ enum Supervision {
             else { result += day.map { e in guard e.code == supervisionCode else { return e }; var c = e; c.teacher = rawText(e); c.grade = nil; return c } }
         }
         return result
+    }
+
+    /// 기수로 — 날짜마다 그날의 학년으로 `filterByGrade`.
+    static func filterByCohort(_ entries: [HanaScheduleEntry], _ cohort: StudentCohort) -> [HanaScheduleEntry] {
+        var byDate: [LocalDate: [HanaScheduleEntry]] = [:]
+        var dates: [LocalDate] = []
+        for e in entries { if byDate[e.date] == nil { dates.append(e.date) }; byDate[e.date, default: []].append(e) }
+        return dates.flatMap { filterByGrade(byDate[$0]!, cohort.gradeOn($0)) }
     }
 
     /// 그 날 1타임 면학감독 담당 — 선택 학년을 우선, 못 읽으면 원문.

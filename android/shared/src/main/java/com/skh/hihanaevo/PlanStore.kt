@@ -58,6 +58,7 @@ object PlanStore {
     private val accentColorKey = intPreferencesKey("accentColor")
     private val appThemeKey = stringPreferencesKey("appTheme")
     private val studentGradeKey = intPreferencesKey("studentGrade")
+    private val studentCohortKey = intPreferencesKey("studentCohort")
     private val allergyCodesKey = stringPreferencesKey("allergyCodes")
 
     /** 예전엔 투명도·테마를 다른 키로도 저장했습니다 — 마이그레이션용 */
@@ -152,17 +153,29 @@ object PlanStore {
         context.planDataStore.edit { prefs -> prefs[lastSyncAtKey] = at }
     }
 
-    /** 면학감독 필터에 쓸 학생 학년 — 1~3 밖의 값은 기본값 2 로 보정합니다. */
+    /** 아무것도 고르지 않았을 때의 학년 — 기수로는 그 해 2학년 기수. */
     const val DEFAULT_STUDENT_GRADE = 2
 
-    suspend fun studentGrade(context: Context): Int {
+    /**
+     * 내 기수([Cohort]). 예전엔 학년(1~3)을 저장했는데, 학년은 3월마다 바뀌어 과도기(겨울방학·새 학년 일정)에 어긋나서 기수로 바꿨습니다
+     * (2026-12-19). 예전 학년 값만 있으면 지금 학년도의 기수로 한 번 옮겨 적습니다.
+     */
+    suspend fun studentCohort(context: Context): Int {
         val prefs = context.planDataStore.data.first()
-        return (prefs[studentGradeKey] ?: DEFAULT_STUDENT_GRADE).coerceIn(1, 3)
+        prefs[studentCohortKey]?.let { return it }
+        val cohort = Cohort.of((prefs[studentGradeKey] ?: DEFAULT_STUDENT_GRADE).coerceIn(1, 3), today())
+        if (prefs[studentGradeKey] != null) setStudentCohort(context, cohort)
+        return cohort
     }
 
-    suspend fun setStudentGrade(context: Context, grade: Int) {
-        context.planDataStore.edit { prefs -> prefs[studentGradeKey] = grade.coerceIn(1, 3) }
+    suspend fun setStudentCohort(context: Context, cohort: Int) {
+        context.planDataStore.edit { prefs -> prefs[studentCohortKey] = cohort }
     }
+
+    suspend fun cohort(context: Context): StudentCohort = StudentCohort(studentCohort(context))
+
+    /** 오늘의 내 학년(1~3) — 기수에서 계산. 3월 1일이 되면 저절로 하나 오릅니다. 날마다 다른 일정은 [Cohort.gradeOn] 으로 그날 학년을. */
+    suspend fun studentGrade(context: Context): Int = Cohort.clampedGrade(studentCohort(context), today())
 
     /**
      * 추적할 급식 알레르기 코드(교육청 19종). 저장값이 없으면 [DEFAULT_ALLERGY_CODES](없음)로 동작합니다.

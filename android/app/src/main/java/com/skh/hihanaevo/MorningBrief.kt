@@ -190,20 +190,20 @@ object MorningBrief {
         HanaTimetableSync.ensureInstalled(context, today)
         val classes = Timetable.blocks(today) { null }.mapNotNull { b ->
             val lesson = b.kind as? BlockKind.LessonKind ?: return@mapNotNull null
-            if (lesson.lesson.isFree) null else "${lesson.period}교시 %02d:%02d ${lesson.lesson.title}".format(b.start.hour, b.start.minute)
+            if (lesson.lesson.isFree) null else lesson.lesson.periodLabel(lesson.period) + " %02d:%02d ".format(b.start.hour, b.start.minute) + lesson.lesson.title
         }
         val schedule = runCatching { HanaAcademicRepository.cachedSchedule(context) }.getOrDefault(emptyList())
-        val grade = PlanStore.studentGrade(context)
+        val cohort = PlanStore.cohort(context)
         val hidden = ClassroomCourseStore.load(context)
         val all = ClassroomStore.load(context)
         val hiddenPosts = all?.posts?.filter { it.courseId in hidden }?.map { it.id }?.toSet().orEmpty()
         val extras = BoardAgendaStore.items(context)
-            .filter { it.forGrade(grade) }
+            .filter { it.forCohort(cohort) }
             .filterNot { it.source == AgendaSource.CLASSROOM && it.id.removePrefix("cr:").substringBefore(':') in hiddenPosts } +
             (all?.visible(hidden)?.agenda() ?: emptyList()) +
             UserAgendaStore.items(context)
         val last = today.plusDays(DAYS_AHEAD)
-        val items = Agenda.merge(schedule, grade, extras, today)
+        val items = Agenda.merge(schedule, cohort, extras, today)
             .filter { it.academic?.code != SUPERVISION_CODE && !it.done && !it.date.isAfter(last) }
             .filterNot { it.date.isBefore(today) && (it.endDate ?: it.date).isAfter(last) }
             .take(MAX_ITEMS)

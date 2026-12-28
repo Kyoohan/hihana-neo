@@ -102,10 +102,10 @@ enum WidgetBridge {
         let today = m.today
         var d = WidgetData()
         d.holidays = Dictionary(uniqueKeysWithValues: m.holidays.map { ($0.key.iso, $0.value) })
-        d.homeStay = Dictionary(uniqueKeysWithValues: HomeStaySchedule.compute(m.schedule, grade: Prefs.shared.studentGrade).map { ($0.key.iso, $0.value) })
+        d.homeStay = Dictionary(uniqueKeysWithValues: HomeStaySchedule.compute(m.schedule, cohort: Prefs.shared.cohort).map { ($0.key.iso, $0.value) })
         for day in [today, today.adding(days: 1)] {
             if let meals = m.mealDays[day.iso] { d.meals[day.iso] = meals }
-            let t = Supervision.weekday1Teachers(m.schedule, date: day, grade: Prefs.shared.studentGrade)
+            let t = Supervision.weekday1Teachers(m.schedule, date: day, grade: Prefs.shared.cohort.gradeOn(day))
             if !t.isEmpty { d.supervision[day.iso] = t.joined(separator: " ") }
         }
         d.outings = m.outingSpans()

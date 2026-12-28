@@ -5,7 +5,7 @@ import ActivityKit
 extension SettingsPage {
     var title: String {
         switch self {
-        case .account: "계정·학년"
+        case .account: "계정·기수"
         case .display: "화면"
         case .widget: "위젯"
         case .notify: "알림"
@@ -58,7 +58,7 @@ extension SettingsPage {
     /// 세부 화면 맨 위 카드의 한두 줄 설명 — iOS 27 설정의 하위 화면처럼.
     var blurb: String {
         switch self {
-        case .account: "하이하나 계정과 학년을 정합니다. 계정을 연결하면 면학 위치·시간표·학사일정을 자동으로 가져옵니다."
+        case .account: "하이하나 계정과 기수를 정합니다. 계정을 연결하면 면학 위치·시간표·학사일정을 자동으로 가져옵니다."
         case .display: "앱의 모양(라이트·다크), 강조 색, 배경과 유리 효과를 정합니다."
         case .widget: "홈 화면·잠금 화면 위젯의 테마, 색, 투명도를 정합니다."
         case .notify: isPad ? "데일리 브리핑과 게시판 새 글 알림을 정합니다." : "실시간 일정, 데일리 브리핑, 게시판 새 글 알림을 정합니다."
@@ -87,7 +87,7 @@ struct SettingsRootView: View {
                             .foregroundStyle(.white, Color.gray.gradient)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("하이하나 계정").font(.title3.bold())
-                            Text(model.hasCredentials ? "\(Credentials.memId ?? "연결됨") · \(prefs.studentGrade)학년" : "로그인이 필요합니다 · \(prefs.studentGrade)학년")
+                            Text((model.hasCredentials ? Credentials.memId ?? "연결됨" : "로그인이 필요합니다") + " · \(prefs.cohort.label) \(prefs.studentGrade)학년")
                                 .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -182,7 +182,7 @@ struct SettingsPageView: View {
         }
     }
 
-    // MARK: 계정·학년
+    // MARK: 계정·기수
 
     @ViewBuilder private var account: some View {
         Section("학사") {
@@ -193,15 +193,17 @@ struct SettingsPageView: View {
             .materialRow()
         }
         Section {
-            Picker("학년", selection: Binding(get: { prefs.studentGrade }, set: { g in
-                prefs.studentGrade = g
+            // 학년 대신 기수(2026-12-19) — 방학 중에도 '올해 학년'과 '내년 학년'이 섞이지 않게. 학년은 3월 1일에 저절로 오릅니다.
+            let today = LocalDate.today()
+            Picker("기수", selection: Binding(get: { prefs.studentCohort }, set: { c in
+                prefs.studentCohort = c
                 Task { await model.ensureBrief() }
             })) {
-                ForEach(1...3, id: \.self) { Text("\($0)학년").tag($0) }
+                ForEach(Cohort.enrolled(today).reversed(), id: \.self) { c in Text("\(c)기 · \(Cohort.gradeOn(c, today))학년").tag(c) }
             }
             .pickerStyle(.segmented)
             .listRowBackground(Color.clear)
-        } header: { Text("학년") } footer: { Text("면학감독·학사일정·게시판 대상 학년을 이 학년에 맞춥니다.") }
+        } header: { Text("기수") } footer: { Text("면학감독·학사일정·게시판 대상 학년을 이 기수의 학년에 맞춥니다. 학년은 3월 1일에 저절로 올라갑니다.") }
     }
 
     // MARK: 화면

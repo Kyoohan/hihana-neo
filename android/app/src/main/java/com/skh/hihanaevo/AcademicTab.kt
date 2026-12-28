@@ -130,7 +130,7 @@ fun AcademicTab(
     scheduleLoading: Boolean,
     scheduleError: String?,
     onRetrySchedule: () -> Unit,
-    studentGrade: Int,
+    studentCohort: StudentCohort,
     boardCategoryIndex: Int,
     onBoardCategoryChange: (Int) -> Unit,
     boardPosts: List<HanaBoardPost>,
@@ -206,10 +206,10 @@ fun AcademicTab(
                 val today = PlanStore.today()
                 // 학사일정 + 게시글에서 뽑은 일정 + 클래스룸 과제 마감 + 내 일정을 날짜순 한 목록으로. 2주 넘게 이어지는 상시 안내는
                 // 몇 달 전 시작일 머리로 목록 맨 위를 차지해 뺍니다(타임라인·홈에는 그대로).
-                val merged = Agenda.merge(if (scheduleError != null) emptyList() else schedule, studentGrade, agendaExtras, today).filterNot { it.longRunning }
+                val merged = Agenda.merge(if (scheduleError != null) emptyList() else schedule, studentCohort, agendaExtras, today).filterNot { it.longRunning }
 
                 if (scheduleError == null) {
-                    examDday(schedule, today, studentGrade)?.let { exam ->
+                    homeDday(schedule, today, studentCohort)?.let { exam ->
                         item { ExamDdayCard(exam) }
                     }
 

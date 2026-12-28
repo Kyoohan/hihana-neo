@@ -74,17 +74,54 @@ final class SignExpirySideStoreTests: XCTestCase {
 
     func testReadsOwnRowByResignedID() {
         XCTAssertEqual(SignExpiry.sideStoreExpiration(database: dbURL, bundleIDs: ["com.skh.hihanaevo.ABCDE12345"]),
-                       Date(timeIntervalSinceReferenceDate: 787000000))
+                       .found(Date(timeIntervalSinceReferenceDate: 787000000)))
     }
 
     func testReadsOwnRowByOriginalID() {
         XCTAssertEqual(SignExpiry.sideStoreExpiration(database: dbURL, bundleIDs: ["x.unknown", "com.skh.hihanaevo"]),
-                       Date(timeIntervalSinceReferenceDate: 787000000))
+                       .found(Date(timeIntervalSinceReferenceDate: 787000000)))
     }
 
     func testMissingRowOrFile() {
-        XCTAssertNil(SignExpiry.sideStoreExpiration(database: dbURL, bundleIDs: ["com.other.app"]))
-        XCTAssertNil(SignExpiry.sideStoreExpiration(database: dbURL.appendingPathExtension("none"), bundleIDs: ["com.skh.hihanaevo"]))
+        XCTAssertEqual(SignExpiry.sideStoreExpiration(database: dbURL, bundleIDs: ["com.other.app"]), .noRow)
+        if case .found = SignExpiry.sideStoreExpiration(database: dbURL.appendingPathExtension("none"), bundleIDs: ["com.skh.hihanaevo"]) {
+            XCTFail("없는 파일에서 값을 읽음")
+        }
+    }
+
+    /// 새로 고친 만료일이 아직 WAL 에만 있을 때(SideStore 가 켜져 있어 본 파일로 합치지 않음) — 바로 읽기와 복사본 읽기 모두 새 값.
+    /// 예전 `immutable=1` 물러나기는 여기서 옛 값(787000000)을 읽었습니다(2026-12-19 아이패드 제보).
+    func testReadsRefreshStillInWAL() {
+        var writer: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &writer), SQLITE_OK)
+        defer { sqlite3_close(writer) }
+        XCTAssertEqual(sqlite3_exec(writer, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint=0; UPDATE ZINSTALLEDAPP SET ZEXPIRATIONDATE = 788000000.0 WHERE Z_PK = 2;", nil, nil, nil), SQLITE_OK)
+        let wal = (try? FileManager.default.attributesOfItem(atPath: dbURL.path + "-wal")[.size] as? Int) ?? 0
+        XCTAssertGreaterThan(wal, 0, "새 값이 WAL 에 있어야 함")
+        let fresh = SignExpiry.Lookup.found(Date(timeIntervalSinceReferenceDate: 788000000))
+        XCTAssertEqual(SignExpiry.sideStoreExpiration(database: dbURL, bundleIDs: ["com.skh.hihanaevo"]), fresh)
+        XCTAssertEqual(SignExpiry.queryCopy(of: dbURL, bundleIDs: ["com.skh.hihanaevo"]), fresh)
+    }
+
+    /// 아이패드(SideStore 0.7.0-20260911)에서 꺼낸 `widget_data.json` 그대로(이름만 줄임) — 원래 앱 ID 로 찾고, 숫자는 2001년 기준 초.
+    func testWidgetSnapshot() {
+        let json = """
+        {"allApps":[{"expirationDate":819791884,"name":"HiHana Evo","bundleIdentifier":"com.skh.hihanaevo","refreshedDate":819187084},
+        {"expirationDate":819845641,"name":"IRIS","bundleIdentifier":"com.iris.app","refreshedDate":819240845.181456}],
+        "activeApps":[{"expirationDate":819791884,"name":"HiHana Evo","bundleIdentifier":"com.skh.hihanaevo","refreshedDate":819187084}],
+        "lastUpdated":819240845.192298}
+        """
+        let ids = ["com.skh.hihanaevo.2BB6TY2WDN", "com.skh.hihanaevo"]
+        XCTAssertEqual(SignExpiry.widgetExpiration(Data(json.utf8), bundleIDs: ids), Date(timeIntervalSinceReferenceDate: 819791884))
+        XCTAssertNil(SignExpiry.widgetExpiration(Data(json.utf8), bundleIDs: ["com.other.app"]))
+        XCTAssertNil(SignExpiry.widgetExpiration(Data("[]".utf8), bundleIDs: ids))
+        // 날짜 형식이 바뀌어 엉뚱한 숫자가 오면 버립니다.
+        XCTAssertNil(SignExpiry.widgetExpiration(Data(#"{"allApps":[{"bundleIdentifier":"com.skh.hihanaevo","expirationDate":1798099084000}]}"#.utf8), bundleIDs: ids))
+    }
+
+    /// 파일 이름 — 9월판 SideStore 는 `AltStore.sqlite`(16.4 까지 `SideStore.sqlite` 만 찾아 한 번도 못 읽음), 12월 소스는 `SideStore.sqlite`.
+    func testDatabaseNames() {
+        XCTAssertEqual(SignExpiry.databaseNames, ["AltStore.sqlite", "SideStore.sqlite"])
     }
 
     /// SideStore 값이 있으면 그것, 없으면 앱 안 값 — 단 그 값이 이미 지났으면(새로 고친 것) 모름.
@@ -92,6 +129,9 @@ final class SignExpirySideStoreTests: XCTestCase {
         let now = Date(timeIntervalSinceReferenceDate: 1000)
         let later = now.addingTimeInterval(3600), earlier = now.addingTimeInterval(-3600)
         XCTAssertEqual(SignExpiry.resolve(sideStore: later, profile: earlier, now: now), later)
+        // 마지막 새로 고침 뒤에 다시 설치했으면 앱 안 프로필이 더 늦습니다 — 늦은 쪽까지 열립니다.
+        XCTAssertEqual(SignExpiry.resolve(sideStore: earlier, profile: later, now: now), later)
+        XCTAssertEqual(SignExpiry.resolve(sideStore: later, profile: nil, now: now), later)
         XCTAssertEqual(SignExpiry.resolve(sideStore: nil, profile: later, now: now), later)
         XCTAssertNil(SignExpiry.resolve(sideStore: nil, profile: earlier, now: now))
         XCTAssertNil(SignExpiry.resolve(sideStore: nil, profile: nil, now: now))

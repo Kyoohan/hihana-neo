@@ -127,7 +127,7 @@ struct UnifiedSearchView: View {
             return terms.allSatisfy { hay.contains($0) }
         }
         var r = Results()
-        r.agenda = Agenda.merge(model.schedule, grade: Prefs.shared.studentGrade, extras: model.agendaExtras, today: model.today.adding(days: -30))
+        r.agenda = Agenda.merge(model.schedule, cohort: Prefs.shared.cohort, extras: model.agendaExtras, today: model.today.adding(days: -30))
             .filter { hit($0.title, $0.detail) }
         var seen = Set<String>()
         for c in BoardCategory.allCases {

@@ -61,8 +61,8 @@ internal fun briefMorning(now: LocalDateTime): Boolean {
 }
 
 /** 오늘에 걸친 일정 — 종일·기간 일정 먼저, 그다음 시각순(마감은 같은 시각의 행사보다 앞). */
-internal fun todayBrief(schedule: List<HanaScheduleEntry>, studentGrade: Int, extras: List<AgendaItem>, today: LocalDate): List<AgendaItem> =
-    Agenda.merge(schedule, studentGrade, extras, today)
+internal fun todayBrief(schedule: List<HanaScheduleEntry>, cohort: StudentCohort, extras: List<AgendaItem>, today: LocalDate): List<AgendaItem> =
+    Agenda.merge(schedule, cohort, extras, today)
         // 몇 주씩 이어지는 상시 운영 안내는 학사일정 목록처럼 '오늘 일정'에서도 뺍니다 — 홈 숫자(8)와 목록(5)이 어긋났습니다.
         .filter { it.daysFrom(today) == 0L && !it.longRunning }
         .sortedWith(compareBy<AgendaItem>({ it.academic?.code == SUPERVISION_CODE }, { it.time ?: "" }, { !it.deadline }, { it.source.ordinal }))

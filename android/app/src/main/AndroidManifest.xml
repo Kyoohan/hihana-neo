@@ -17,6 +17,8 @@
     <!-- 클래스룸 글 링크를 클래스룸 앱으로 바로 열려면 그 앱이 보여야 합니다(안 보이면 기본 브라우저가 가로챔). -->
     <queries>
         <package android:name="com.google.android.apps.classroom" />
+        <!-- 방학 일정의 길찾기(NaverMap.kt). -->
+        <package android:name="com.nhn.android.nmap" />
     </queries>
 
     <application

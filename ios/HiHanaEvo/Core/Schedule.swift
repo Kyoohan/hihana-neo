@@ -79,6 +79,8 @@ enum Schedule {
         var outings: [OutingSpan] = []
         /// 시험 기간(하드코딩)과 개별 공지의 내 시험 — 있으면 시험 날은 시간표 대신 시험 일과로. nil 이면 시험 날을 따지지 않습니다.
         var exams: ExamPlan? = nil
+        /// 그날만의 일과(단축 수업·방학) — 있으면 시간표·평소 일과 대신. WinterPlan 이 기수·잔류 여부로 계산합니다(2026-12-19).
+        var customDays: [LocalDate: CustomDay] = [:]
 
         /// 휴일 일과인지 — 토·일요일이거나 학사일정의 빨간날.
         func isRestDay(_ date: LocalDate) -> Bool { date.weekday >= 6 || holidays[date] != nil }
@@ -156,6 +158,8 @@ enum Schedule {
         let endOfDay = date.at(minutes: 24 * 60)
         switch stay {
         case .away:
+            // 방학 일정(직접 넣은 수업·잔류 일과)이 있는 날은 집에 있어도 그 일정을 보여 줍니다(2026-12-19).
+            if context.customDays[date]?.items.isEmpty == false { return blocks }
             return [Block(kind: .blank, start: startOfDay, end: endOfDay)]
         case .return:
             let cutoff = date.at(minutes: homeReturnAt)
@@ -181,6 +185,7 @@ enum Schedule {
         // 시험 날은 시간표·0타임·평소 면학 블록을 통째로 시험 일과로 바꿉니다 — 홈·타임라인·실시간 활동·위젯이 모두 여기를 거칩니다.
         // 심야면학 이어 붙이기·귀가·외출은 그 뒤 단계에서 평소대로.
         if let day = context.exams?.day(date, isRestDay: context.isRestDay(date)) { return examDayBlocks(date, day, context: context) }
+        if let day = context.customDays[date] { return customBlocks(date, day, context: context) }
         func at(_ minutes: Int) -> Date { date.at(minutes: minutes) }
         func studyBlock(_ slot: PlanSlot) -> Block {
             let s = Sessions.session(for: slot)
@@ -351,6 +356,102 @@ enum Schedule {
         return result
     }
 
+    // MARK: 그날만의 일과 (단축 수업·방학)
+
+    /// 시간표·평소 일과 대신 쓰는 하루 — 안드로이드 Timetable.CustomDay 와 같음. [items] 사이 빈 시간은 [gapName],
+    /// 첫 칸 전과 마지막 칸 뒤는 빈 화면입니다. 외출·귀가·심야면학은 평소처럼 이 위에 얹힙니다.
+    struct CustomDay: Equatable {
+        var items: [CustomItem]
+        /// 칸 사이 빈 시간의 이름 — 학교 일과는 '쉬는 시간', 집에서 보내는 방학 날은 '자유 시간'.
+        var gapName = "쉬는 시간"
+    }
+
+    enum CustomItem: Equatable {
+        /// 시간표 수업 — [weekday] 요일 [period] 교시 과목을 이 시각에(1/5 처럼 다른 요일 시간표도). 과목이 없으면 빠집니다.
+        case period(start: Int, end: Int, period: Int, weekday: Int)
+        /// 행사·방학 일정 — [label] 이 상태 줄(없으면 제목), [place] 는 장소.
+        case event(start: Int, end: Int, title: String, place: String? = nil, label: String? = nil, map: Bool = false)
+        /// 면학 타임 — 평소 그 칸의 면학 위치.
+        case study(StudySession, PlanSlot)
+        /// 조회·식사·자습처럼 '다음 것'을 기다리는 구간.
+        case rest(start: Int, end: Int, name: String, accent: Accent)
+
+        var start: Int {
+            switch self {
+            case .period(let s, _, _, _), .event(let s, _, _, _, _, _), .rest(let s, _, _, _): s
+            case .study(let session, _): session.start
+            }
+        }
+        var end: Int {
+            switch self {
+            case .period(_, let e, _, _), .event(_, let e, _, _, _, _), .rest(_, let e, _, _): e
+            case .study(let session, _): session.end
+            }
+        }
+        var isRest: Bool { if case .rest = self { true } else { false } }
+    }
+
+    /// 오늘 찾아갈 곳 — 아직 끝나지 않은 일정 중 길찾기를 켠 첫 일정(하는 중이면 그 일정).
+    static func nextMapBlock(_ blocks: [Block], now: Date) -> Block? { blocks.first { $0.mapPlace != nil && $0.end > now } }
+
+    private static func customBlocks(_ date: LocalDate, _ day: CustomDay, context: Context) -> [Block] {
+        func at(_ m: Int) -> Date { date.at(minutes: m) }
+        let lessons = context.week?.lessons
+        func lesson(_ weekday: Int, _ period: Int) -> Lesson? { lessons?[weekday]?[period] }
+        // 과목이 없는 시간표 칸은 빼고, 겹치면 먼저 시작한 것을 남깁니다.
+        var items: [CustomItem] = []
+        for item in day.items.filter({ $0.end > $0.start }).filter({ i in
+            if case .period(_, _, let p, let w) = i { return lesson(w, p) != nil }
+            return true
+        }).sorted(by: { ($0.start, $0.end) < ($1.start, $1.end) }) where items.last.map({ item.start >= $0.end }) ?? true {
+            items.append(item)
+        }
+        guard let first = items.first, let lastItem = items.last else { return [Block(kind: .blank, start: at(0), end: at(24 * 60))] }
+
+        func next(_ item: CustomItem) -> NextUp? {
+            switch item {
+            case .period(_, _, let p, let w): .lesson(period: p, lesson(w, p)!)
+            case .event(_, _, let title, let place, let label, let map): .lesson(period: 0, Lesson(subject: title, room: place, label: label ?? title, mapPlace: map ? place : nil))
+            case .study(let s, let slot): .study(s, context.placeFor(date, slot))
+            case .rest: nil
+            }
+        }
+        func nextName(_ item: CustomItem) -> String {
+            switch item {
+            case .period(_, _, let p, _): "\(p)교시"
+            case .event(_, _, let title, _, let label, _): label ?? title
+            case .study(let s, _): s.name.replacingOccurrences(of: "면학 ", with: "")
+            case .rest(_, _, let name, _): name
+            }
+        }
+
+        var result: [Block] = []
+        if first.start > 0 { result.append(Block(kind: .blank, start: at(0), end: at(first.start))) }
+        for (i, item) in items.enumerated() {
+            let following = i + 1 < items.count ? items[i + 1] : nil
+            // 다음 칸이 '기다리는 구간'이면 그다음 실제 칸을 가리킵니다(점심 → 5교시).
+            let target = items.dropFirst(i + 1).first { !$0.isRest }
+            switch item {
+            case .period(let s, let e, let p, let w):
+                result.append(Block(kind: .lesson(period: p, lesson(w, p)!), start: at(s), end: at(e)))
+            case .event(let s, let e, let title, let place, let label, let map):
+                result.append(Block(kind: .lesson(period: 0, Lesson(subject: title, room: place, label: label ?? title, mapPlace: map ? place : nil)), start: at(s), end: at(e)))
+            case .study(let session, let slot):
+                result.append(Block(kind: .study(session, context.placeFor(date, slot)), start: at(session.start), end: at(session.end)))
+            case .rest(let s, let e, let name, let accent):
+                let g = Gap(label: name, fallbackTitle: name, caption: target.map { nextName($0) + "까지" } ?? "종료까지", next: target.flatMap(next), accent: accent)
+                result.append(Block(kind: .gap(g), start: at(s), end: at(e)))
+            }
+            if let following, following.start > item.end {
+                let nextUp = following.isRest ? target : following
+                let g = Gap(label: day.gapName, fallbackTitle: day.gapName, caption: nextName(following) + "까지", next: nextUp.flatMap(next), accent: .breakTime)
+                result.append(Block(kind: .gap(g), start: at(item.end), end: at(following.start)))
+            }
+        }
+        if lastItem.end < 24 * 60 { result.append(Block(kind: .blank, start: at(lastItem.end), end: at(24 * 60))) }
+        return result
+    }
+
     /// 지금 시각의 블록 — 없으면 그 날 마지막 블록.
     static func block(at time: Date, in blocks: [Block]) -> Block? {
         blocks.first { $0.start <= time && time < $0.end } ?? blocks.last
@@ -374,6 +475,6 @@ enum Schedule {
 
     static func sameLesson(_ a: Block?, _ b: Block) -> Bool {
         guard case .lesson(_, let x)? = a?.kind, case .lesson(_, let y) = b.kind else { return false }
-        return !x.isFree && x.subject == y.subject && x.room == y.room
+        return !x.isFree && x.label == nil && y.label == nil && x.subject == y.subject && x.room == y.room
     }
 }

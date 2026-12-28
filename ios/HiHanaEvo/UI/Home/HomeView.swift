@@ -33,6 +33,7 @@ struct HomeView: View {
                 // 넓은 화면(아이패드) — 왼쪽 줄은 브리핑·지금·날씨·시험, 오른쪽은 두 기둥.
                 VStack(alignment: .leading, spacing: gap) {
                     if let signDays { SignExpiryBanner(days: signDays) }
+                    WinterStayCard()
                     HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: gap) {
                             if briefTop { briefSlot(exam, brief, startExpanded: briefBeforeNoon && !briefSeen) }
@@ -51,6 +52,7 @@ struct HomeView: View {
             } else {
                 VStack(alignment: .leading, spacing: gap) {
                     if let signDays { SignExpiryBanner(days: signDays) }
+                    WinterStayCard()
                     if briefTop { briefSlot(exam, brief, startExpanded: briefBeforeNoon && !briefSeen) }
                     BentoHome(onOpenWeather: { model.nav.open(.weather(until: nil)) })
                     if !briefTop { briefSlot(exam, brief, startExpanded: false) }
@@ -152,7 +154,7 @@ private struct BentoHome: View {
         let ctx = model.context()
         let notice = homeStayNotice(today: today, now: now, context: ctx)
         let showRing = model.hasTimetable && notice == nil
-        let todayAgenda = todayBrief(model.schedule, grade: Prefs.shared.studentGrade, extras: model.agendaExtras, today: today)
+        let todayAgenda = todayBrief(model.schedule, cohort: Prefs.shared.cohort, extras: model.agendaExtras, today: today)
         let (left, right) = bentoOrder(now: now, classroom: model.classroomSnapshot)
         VStack(spacing: 12) {
             if parts.contains(.now) {
@@ -172,6 +174,8 @@ private struct BentoHome: View {
                                 extras: HomeStayExtras.build(today: today, now: now, context: ctx, schedule: model.schedule, blocksFor: { model.blocks(for: $0) }),
                                 needsAccount: !model.hasCredentials, hasTimetable: model.hasTimetable, now: now)
                 }
+                // 오늘 찾아갈 방학 일정 — 나서기 전(하루 첫 일정 전엔 '지금'이 빈 화면)에도 보이게 '지금' 카드 밖에 둡니다.
+                if let place = Schedule.nextMapBlock(blocks, now: now)?.mapPlace { DirectionsCard(place: place) }
             }
             if parts.contains(.columns) {
                 BentoColumns(left: left, right: right) { slot in
@@ -186,7 +190,7 @@ private struct BentoHome: View {
             if parts.contains(.bottom) {
                 HStack(alignment: .top, spacing: 12) {
                     WeatherTile(action: onOpenWeather)
-                    ExamTile(exam: examDday(model.schedule, today: today, grade: Prefs.shared.studentGrade))
+                    ExamTile(exam: homeDday(model.schedule, today: today, grade: Prefs.shared.studentGrade))
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -201,7 +205,7 @@ private struct BentoHome: View {
     /// '지금' 칸 머리 — 몇 교시인지, 몇 타임인지(구역 제목 '지금'과 겹치지 않게).
     private func nowLabel(_ b: Block) -> String {
         switch b.kind {
-        case .lesson(let p, _): "\(p)교시"
+        case .lesson(let p, let l): l.periodLabel(p)
         case .study(let slot, _): slot.name
         case .outing(let o): o.overnight ? "외박" : "외출"
         case .exam(let e): "\(e.period)교시"
@@ -392,6 +396,22 @@ struct NowRingCard: View {
     }
 }
 
+/// 홈의 길찾기 한 줄 — 장소와 '길찾기'. 누르면 네이버 지도.
+private struct DirectionsCard: View {
+    let place: String
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        OneUiCard(cornerRadius: 26, padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16), action: { NaverMap.open(place) }) {
+            HStack(spacing: 10) {
+                Image(systemName: "mappin.and.ellipse").foregroundStyle(palette.primary)
+                Text(place).font(.body.weight(.semibold)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text("길찾기").font(.subheadline.weight(.semibold)).foregroundStyle(palette.primary).fixedSize()
+            }
+        }
+    }
+}
+
 /// 카드 공통 틀 — 작은 아이콘 + 제목 헤더.
 struct DashboardCard<Content: View>: View {
     let title: String
@@ -549,7 +569,7 @@ private struct TodayTile: View {
         let deadlines = todayAgenda.filter(\.deadline).count
         let accent = deadlines > 0 ? Color(argb: 0xFFFF6B6B) : AgendaSource.academic.color
         if todayAgenda.isEmpty {
-            let next = Agenda.merge(model.schedule, grade: Prefs.shared.studentGrade, extras: model.agendaExtras, today: today).first { $0.daysFrom(today) > 0 }
+            let next = Agenda.merge(model.schedule, cohort: Prefs.shared.cohort, extras: model.agendaExtras, today: today).first { $0.daysFrom(today) > 0 }
             BentoTile(label: "오늘 일정", symbol: "calendar", accent: accent, action: { model.nav.open(.academic) }) {
                 BigValue(value: "없음")
                 if let next {
@@ -669,13 +689,13 @@ private struct BoardTile: View {
     }
 }
 
-/// 시험까지 — 다가오는 시험 D-day, 없으면 학사일정 바로가기.
+/// 시험까지 — 다가오는 시험 D-day(시험이 끝난 방학 무렵엔 방학식·개학), 없으면 학사일정 바로가기.
 private struct ExamTile: View {
     let exam: ExamDday?
     @SharedModel private var model
     @Environment(\.palette) private var palette
     var body: some View {
-        BentoTile(label: "시험까지", symbol: "pencil.and.list.clipboard", accent: Color(argb: 0xFF8E7CFF), action: { model.nav.open(.academic) }) {
+        BentoTile(label: exam?.label ?? "시험까지", symbol: "pencil.and.list.clipboard", accent: Color(argb: 0xFF8E7CFF), action: { model.nav.open(.academic) }) {
             if let exam {
                 BigValue(value: exam.days == 0 ? "D-Day" : "D-\(exam.days)")
                 Text("\(exam.name) \(exam.date.month)/\(exam.date.day)").font(.ui(.labelMedium)).foregroundStyle(palette.onSurfaceVariant).lineLimit(1)

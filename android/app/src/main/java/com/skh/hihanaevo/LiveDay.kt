@@ -71,7 +71,8 @@ internal object LiveDay {
             val b = blocks[i]
             val kind = b.kind as? BlockKind.LessonKind
             // 시험 날 교시(시험·자습)는 묶지 않습니다 — "1–4교시 수업 중"이 되면 안 됩니다.
-            if (kind == null || kind.lesson.isFree || kind.lesson.exam != null) { out += LiveSeg(b, b); i++; continue }
+            // 행사·방학 일정(교시 대신 이름이 붙은 칸)도 — 교시 번호가 없습니다.
+            if (kind == null || kind.lesson.isFree || kind.lesson.exam != null || kind.lesson.label != null) { out += LiveSeg(b, b); i++; continue }
             var last = b
             var lastPeriod = kind.period
             var j = i
@@ -80,7 +81,7 @@ internal object LiveDay {
                 val nextLesson = blocks[j + 2]
                 val nk = nextLesson.kind as? BlockKind.LessonKind ?: break
                 if (gap.kind !is BlockKind.GapKind || gap.start != last.end || nextLesson.start != gap.end) break
-                if (nk.lesson.isFree || nk.lesson.subject != kind.lesson.subject || nk.lesson.room != kind.lesson.room) break
+                if (nk.lesson.isFree || nk.lesson.label != null || nk.lesson.subject != kind.lesson.subject || nk.lesson.room != kind.lesson.room) break
                 last = nextLesson; lastPeriod = nk.period; j += 2
             }
             out += if (j == i) LiveSeg(b, b) else LiveSeg(b, last, kind.period, lastPeriod)

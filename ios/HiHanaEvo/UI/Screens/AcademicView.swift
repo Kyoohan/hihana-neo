@@ -10,13 +10,13 @@ struct AcademicView: View {
         // 2주 넘게 이어지는 상시 안내는 몇 달 전 시작일 머리로 목록 맨 위를 차지해 뺍니다(타임라인·홈에는 그대로).
         // 학사일정을 못 받아도(로그인 전·오류) 내 일정·게시글·클래스룸 일정은 그 아래에 그대로 — 직접 적은 일정까지 사라지지 않게.
         let failed = model.scheduleError != nil
-        let merged = Agenda.merge(failed ? [] : model.schedule, grade: Prefs.shared.studentGrade, extras: model.agendaExtras, today: today).filter { !$0.longRunning }
+        let merged = Agenda.merge(failed ? [] : model.schedule, cohort: Prefs.shared.cohort, extras: model.agendaExtras, today: today).filter { !$0.longRunning }
         List {
             if let error = model.scheduleError {
                 AcademicErrorBlock(error: error, onRetry: { Task { await model.loadSchedule(force: true) } }, onOpenAccount: { model.nav.present(AccountDialog()) })
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             } else {
-                if let exam = examDday(model.schedule, today: today, grade: Prefs.shared.studentGrade) {
+                if let exam = homeDday(model.schedule, today: today, grade: Prefs.shared.studentGrade) {
                     ExamDdayCard(exam: exam).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 }
                 if model.scheduleLoading && merged.isEmpty {

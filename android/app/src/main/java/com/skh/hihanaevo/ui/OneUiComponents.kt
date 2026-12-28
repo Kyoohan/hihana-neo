@@ -671,6 +671,8 @@ fun OneUiChip(
             )
             .clickable(onClick = onClick)
             .height(36.dp),
+        // 칸을 나눠 넓힌 칩(요일 일곱 칸 등)도 글자는 가운데.
+        contentAlignment = Alignment.Center,
     ) {
     Row(
         modifier = Modifier.padding(horizontal = 16.dp).height(36.dp),

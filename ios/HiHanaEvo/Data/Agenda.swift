@@ -51,8 +51,16 @@ struct AgendaItem: Identifiable, Equatable {
     var academic: HanaScheduleEntry? = nil
     /// 대상 학년(1~3) — 비어 있으면 전 학년.
     var grades: Set<Int> = []
+    /// [grades] 를 적은 학년도 — 게시글 일정은 적을 때의 학년도로 학년을 씁니다(겨울방학 중 '2학년'은 2026학년도 2학년 = 16기).
+    /// 없으면 그 일정 날짜의 학년도.
+    var gradeYear: Int? = nil
 
     func forGrade(_ grade: Int) -> Bool { grades.isEmpty || grades.contains(grade) }
+
+    /// 내 기수가 대상인지 — 학년을 그 학년도의 기수로 바꿔 견줍니다.
+    func forCohort(_ c: StudentCohort) -> Bool {
+        grades.isEmpty || grades.contains((gradeYear ?? Cohort.schoolYear(date)) - 2008 - c.number)
+    }
 
     /// 며칠짜리인지 — 하루짜리는 1.
     var spanDays: Int { LocalDate.days(from: date, to: endDate ?? date) + 1 }
@@ -73,8 +81,8 @@ struct AgendaItem: Identifiable, Equatable {
 enum Agenda {
     /// 세 출처를 하나로 — 오늘 이후(진행 중인 기간 일정 포함)만, 날짜 → 면학감독은 아래로 → 시각 → 마감 먼저.
     /// 게시글 일정이 같은 날 학사일정과 이름이 겹치면 학사일정만 남깁니다.
-    static func merge(_ schedule: [HanaScheduleEntry], grade: Int, extras: [AgendaItem], today: LocalDate) -> [AgendaItem] {
-        let academic: [AgendaItem] = Supervision.filterByGrade(schedule, grade)
+    static func merge(_ schedule: [HanaScheduleEntry], cohort: StudentCohort, extras: [AgendaItem], today: LocalDate) -> [AgendaItem] {
+        let academic: [AgendaItem] = Supervision.filterByCohort(schedule, cohort)
             .filter { $0.code != "SG02020000" && $0.date >= today }
             .map { e in
                 AgendaItem(id: "a:\(e.date.iso):\(e.code):\(e.name):\(e.teacher ?? ""):\(e.startTime ?? "")", source: .academic, title: ScheduleKind.title(e),
@@ -85,7 +93,7 @@ enum Agenda {
         var order: [String] = []
         // 내 일정은 학생이 직접 적은 것이라 학사일정·게시글 일정과 이름이 겹쳐도 그대로 둡니다(지우면 적은 게 사라진 것처럼 보임).
         let mine = extras.filter { $0.source == .mine && ($0.endDate ?? $0.date) >= today }
-        for item in extras where item.source != .mine && (item.endDate ?? item.date) >= today {
+        for item in extras where item.source != .mine && (item.endDate ?? item.date) >= today && item.forCohort(cohort) {
             let key = normalize(item.title)
             if academicKeys.contains(where: { $0.0 == item.date && ($0.1.contains(key) || key.contains($0.1)) }) { continue }
             let g = "\(item.date.iso)|\(key)"
@@ -126,7 +134,8 @@ struct PostEvent: Codable, Equatable {
 final class BoardAgendaStore {
     static let shared = BoardAgendaStore()
 
-    private struct Record: Codable { var t: String; var u: String?; var ev: [PostEvent] }
+    /// sy — 적은 학년도(없으면 2026: 이 값이 생기기 전 기록).
+    private struct Record: Codable { var t: String; var u: String?; var ev: [PostEvent]; var sy: Int? = nil }
     private struct Box: Codable { var order: [String]; var records: [String: Record] }
 
     private let name = "board_agenda_v2"
@@ -156,7 +165,7 @@ final class BoardAgendaStore {
             for k in box.order.prefix(box.order.count - max) { box.records.removeValue(forKey: k) }
             box.order = Array(box.order.suffix(max))
         }
-        box.records[key] = Record(t: title, u: url, ev: events)
+        box.records[key] = Record(t: title, u: url, ev: events, sy: Cohort.schoolYear(.today()))
         save()
     }
 
@@ -186,7 +195,7 @@ final class BoardAgendaStore {
                     detail: [category, r.t.isEmpty ? nil : r.t].compactMap { $0 }.joined(separator: " · "),
                     url: r.u,
                     // 클래스룸은 내 수업 글이라 학년으로 거르지 않습니다('미적분2'의 숫자를 학년으로 읽음).
-                    grades: classroom ? [] : e.grades.filter { (1...3).contains($0) }))
+                    grades: classroom ? [] : e.grades.filter { (1...3).contains($0) }, gradeYear: r.sy ?? 2026))
             }
         }
         return out

@@ -69,9 +69,9 @@ enum HomeStaySchedule {
     /// 포털 학사일정(지나간 것 기억 포함)의 귀가·귀교에 학교 배부 학사 달력(SemesterCalendar)의 것을 더해(합집합) 계산합니다 —
     /// 포털에서 귀가일이 빠지거나 받기가 실패해도 귀가 기간이 잡히게(2026-12-05, 아이폰·아이패드에서 12/4~12/6 귀가가 안 잡힌 제보).
     /// 그리고 운영 쪽에서 서버에 올린 보정(HomeStayRemote) — 더하기는 합집합에, 빼기는 계산할 때 그날 그 종류를 지웁니다(2026-12-05).
-    static func compute(_ entries: [HanaScheduleEntry], grade: Int) -> [LocalDate: Schedule.HomeStay] {
+    static func compute(_ entries: [HanaScheduleEntry], cohort: StudentCohort) -> [LocalDate: Schedule.HomeStay] {
         let fixes = HomeStayRemote.fixes()
-        return compute(marks: withFixes(withSemester(merge(history, entries, today: .today()).compactMap(parse)), fixes), grade: grade,
+        return compute(marks: withFixes(withSemester(merge(history, entries, today: .today()).compactMap(parse)), fixes), cohort: cohort,
                        removals: fixes.filter(\.remove))
     }
 
@@ -87,8 +87,17 @@ enum HomeStaySchedule {
 
     /// removals — 관리자 보정의 '빼기': 그날 그 종류(귀가·귀교)를 내 학년에서 무시합니다(포털·학사 달력·보정 더하기 모두).
     static func compute(marks: [Mark], grade: Int, removals: [HomeStayRemote.Fix] = []) -> [LocalDate: Schedule.HomeStay] {
-        let dropped = Set(removals.filter { $0.grades.isEmpty || $0.grades.contains(grade) }.map { "\($0.date.iso)|\($0.leave)" })
-        let mine = marks.filter { ($0.grades.isEmpty || $0.grades.contains(grade)) && !dropped.contains("\($0.date.iso)|\($0.leave)") }
+        compute(marks: marks, gradeOn: { _ in grade }, removals: removals)
+    }
+
+    /// 기수로 — 귀가·귀교 한 줄마다 그날의 학년으로 견줍니다(3월을 넘는 귀가도 맞게).
+    static func compute(marks: [Mark], cohort: StudentCohort, removals: [HomeStayRemote.Fix] = []) -> [LocalDate: Schedule.HomeStay] {
+        compute(marks: marks, gradeOn: cohort.gradeOn, removals: removals)
+    }
+
+    private static func compute(marks: [Mark], gradeOn: (LocalDate) -> Int, removals: [HomeStayRemote.Fix]) -> [LocalDate: Schedule.HomeStay] {
+        let dropped = Set(removals.filter { $0.grades.isEmpty || $0.grades.contains(gradeOn($0.date)) }.map { "\($0.date.iso)|\($0.leave)" })
+        let mine = marks.filter { ($0.grades.isEmpty || $0.grades.contains(gradeOn($0.date))) && !dropped.contains("\($0.date.iso)|\($0.leave)") }
         let leaves = Array(Set(mine.filter(\.leave).map(\.date))).sorted()
         let returns = Array(Set(mine.filter { !$0.leave }.map(\.date))).sorted()
         var map: [LocalDate: Schedule.HomeStay] = [:]

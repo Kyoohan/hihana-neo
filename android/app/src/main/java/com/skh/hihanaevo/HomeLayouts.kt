@@ -143,6 +143,32 @@ private fun NowCard(timeRange: String, title: String, where: String?, next: Stri
     }
 }
 
+/** 홈의 길찾기 한 줄 — 장소와 '길찾기'. 누르면 네이버 지도. */
+@Composable
+private fun DirectionsCard(block: Block) {
+    val context = LocalContext.current
+    val place = block.mapPlace ?: return
+    OneUiCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(26.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+        onClick = { NaverMap.open(context, place) },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.Icon(
+                androidx.compose.ui.res.painterResource(R.drawable.ic_place),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(place, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
+            Text("길찾기", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+        }
+    }
+}
+
 /**
  * 벤토 홈 — '지금' 고리 카드 한 줄, 그 아래 두 기둥(왼쪽 급식·게시판 | 오른쪽 클래스룸·오늘 일정, 위아래는 [bentoOrder]),
  * 맨 아래 날씨 | 시험까지.
@@ -167,7 +193,7 @@ internal fun BentoHome(
     isLoadingMeals: Boolean,
     todayAgenda: List<AgendaItem>,
     schedule: List<HanaScheduleEntry>,
-    studentGrade: Int,
+    studentCohort: StudentCohort,
     agendaExtras: List<AgendaItem>,
     boardPosts: List<HanaBoardPost>,
     classroom: ClassroomSnapshot?,
@@ -208,6 +234,9 @@ internal fun BentoHome(
                 remaining = remainingMinutes?.let(::shortRemaining) ?: "",
             )
         } else fallbackNow(Modifier)
+        // 오늘 찾아갈 방학 일정 — 나서기 전(하루 첫 일정 전엔 '지금'이 빈 화면)에도 보이게 '지금' 카드 밖에 둡니다.
+        val stop = remember(now, currentBlock, WinterSchedule.revision) { Timetable.nextMapBlock(now) }
+        stop?.let { DirectionsCard(it) }
     }
     val columnsSection: @Composable () -> Unit = {
         // 2) 두 기둥 — 왼쪽 급식·게시판, 오른쪽 클래스룸·오늘 일정. 기둥 안의 위아래만 지금 챙길 것에 따라 바뀝니다([bentoOrder]).
@@ -220,7 +249,7 @@ internal fun BentoHome(
                 BentoSlot.CLASSROOM -> ClassroomTile(classroom, onOpenClassroom, onOpenClassroomPost, Modifier.fillMaxSize())
                 BentoSlot.BOARD -> BoardTile(boardPosts, onOpenPost, onOpenBoardList, Modifier.fillMaxSize())
                 BentoSlot.MEAL -> MealTile(now, today, meals, tomorrowMeals, mealHistory, isLoadingMeals, { if (it) onOpenMealTomorrow() else onOpenMeal() }, Modifier.fillMaxSize())
-                BentoSlot.TODAY -> TodayTile(today, todayAgenda, schedule, studentGrade, agendaExtras, onOpenAgenda, onOpenSchedule, Modifier.fillMaxSize())
+                BentoSlot.TODAY -> TodayTile(today, todayAgenda, schedule, studentCohort, agendaExtras, onOpenAgenda, onOpenSchedule, Modifier.fillMaxSize())
             }
         }
     }
@@ -229,7 +258,7 @@ internal fun BentoHome(
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
             weather(Modifier.weight(1f).fillMaxHeight())
             // 학사 달력(하드코딩)의 내 학년 정기고사를 먼저, 그 밖의 기간만 포털 학사일정에서.
-            val exam = remember(schedule, today, studentGrade) { examDday(schedule, today, studentGrade) }
+            val exam = remember(schedule, today, studentCohort) { homeDday(schedule, today, studentCohort) }
             ExamTile(exam, Modifier.weight(1f).fillMaxHeight(), onOpenSchedule)
         }
     }
@@ -332,7 +361,7 @@ private fun TodayTile(
     today: LocalDate,
     todayAgenda: List<AgendaItem>,
     schedule: List<HanaScheduleEntry>,
-    studentGrade: Int,
+    studentCohort: StudentCohort,
     extras: List<AgendaItem>,
     onOpenAgenda: (AgendaItem) -> Unit,
     onOpenSchedule: () -> Unit,
@@ -341,7 +370,7 @@ private fun TodayTile(
     val deadlines = todayAgenda.count { it.deadline }
     val accent = if (deadlines > 0) Color(0xFFFF6B6B) else AgendaSource.ACADEMIC.color
     if (todayAgenda.isEmpty()) {
-        val next = remember(schedule, studentGrade, extras, today) { Agenda.merge(schedule, studentGrade, extras, today).firstOrNull { it.daysFrom(today) > 0 } }
+        val next = remember(schedule, studentCohort, extras, today) { Agenda.merge(schedule, studentCohort, extras, today).firstOrNull { it.daysFrom(today) > 0 } }
         BentoTile("오늘 일정", accent, modifier, onOpenSchedule) {
             Text("없음", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
             next?.let {
@@ -435,10 +464,10 @@ private fun ClassroomTile(snapshot: ClassroomSnapshot?, onOpenTab: () -> Unit, o
     }
 }
 
-/** 시험까지 — 다가오는 시험 D-day, 없으면 학사일정 바로가기. */
+/** 시험까지 — 다가오는 시험 D-day(시험이 끝난 방학 무렵엔 방학식·개학), 없으면 학사일정 바로가기. */
 @Composable
 private fun ExamTile(exam: ExamDday?, modifier: Modifier, onClick: () -> Unit) {
-    BentoTile("시험까지", Color(0xFF8E7CFF), modifier, onClick) {
+    BentoTile(exam?.label ?: "시험까지", Color(0xFF8E7CFF), modifier, onClick) {
         if (exam == null) {
             DashboardEmpty("다가오는 시험이 없습니다")
         } else {
@@ -663,7 +692,7 @@ internal fun BentoPreview(modifier: Modifier = Modifier) {
                 BentoSlot.MEAL -> MealTile(now, today, meals, null, emptyList(), false, {}, Modifier.fillMaxSize())
                 BentoSlot.BOARD -> BoardTile(board, {}, {}, Modifier.fillMaxSize())
                 BentoSlot.CLASSROOM -> ClassroomTile(classroom, {}, {}, Modifier.fillMaxSize())
-                BentoSlot.TODAY -> TodayTile(today, agenda, exams, 2, emptyList(), {}, {}, Modifier.fillMaxSize())
+                BentoSlot.TODAY -> TodayTile(today, agenda, exams, StudentCohort.ofGrade(2, today), emptyList(), {}, {}, Modifier.fillMaxSize())
             }
         }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {

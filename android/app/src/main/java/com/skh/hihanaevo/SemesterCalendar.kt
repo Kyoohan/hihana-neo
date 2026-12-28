@@ -60,6 +60,30 @@ object SemesterCalendar {
         else ExamDday(period.name, period.start, ChronoUnit.DAYS.between(today, period.start))
     }
 
+    /** 겨울방학식(학사일정 원문, 1·2학년) — 아래 귀가 표의 1/11 과 같은 날. */
+    val winterBreakCeremony: LocalDate = d(1, 11, 2027)
+
+    /**
+     * 2027학년도 개학 — 포털 학사일정 "개학일"(공식 학사일정, 2026-12-19 확인).
+     * 날짜가 바뀌면 여기만 고치면 됩니다.
+     */
+    val nextTermStart: LocalDate = d(3, 2, 2027)
+
+    /**
+     * 시험이 끝난 뒤의 D-day — 겨울방학식 전날까지는 방학식, 방학식 날부터 개학 날까지는 개학(사용자 요청: '겨울방학식이 되면
+     * 개학일로'). 1·2학년만 — 3학년은 12/11 완전귀가라 방학식이 없습니다. 개학이 지나면 null(포털의 다음 시험으로).
+     */
+    fun breakDday(today: LocalDate, grade: Int): ExamDday? {
+        if (grade !in LOWER || examsFor(grade).any { !it.end.isBefore(today) }) return null
+        return when {
+            today.isBefore(winterBreakCeremony) ->
+                ExamDday("겨울방학식", winterBreakCeremony, ChronoUnit.DAYS.between(today, winterBreakCeremony), "방학식까지")
+            !today.isAfter(nextTermStart) ->
+                ExamDday("개학", nextTermStart, ChronoUnit.DAYS.between(today, nextTermStart), "개학까지")
+            else -> null
+        }
+    }
+
     /**
      * 신청 화면에 시험 기간 안내를 띄우는 기간 — 교과교실 사용 금지가 시작되는 목요일부터 시험 끝날까지(내 학년).
      * 도서관·면학실도 같은 기간에 띄웁니다: 시험 전날 1타임 자리가 다음 날 오전 자습 자리가 되므로 그 전부터 알려야 합니다.

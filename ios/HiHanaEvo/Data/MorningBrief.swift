@@ -65,13 +65,13 @@ final class MorningBrief {
     }
 
     /// 오늘 수업(과목·시각)과 오늘부터 7일 안의 일정 — 면학감독·낸 과제·진작 시작해 이번 주에 안 끝나는 운영 기간은 뺍니다.
-    static func input(today: LocalDate, blocks: [Block], schedule: [HanaScheduleEntry], grade: Int, extras: [AgendaItem]) -> Input {
+    static func input(today: LocalDate, blocks: [Block], schedule: [HanaScheduleEntry], cohort: StudentCohort, extras: [AgendaItem]) -> Input {
         let classes: [String] = blocks.compactMap { b in
             guard case .lesson(let p, let l) = b.kind, !l.isFree else { return nil }
-            return "\(p)교시 \(b.start.hm) \(l.title)"
+            return l.label == nil ? "\(p)교시 \(b.start.hm) \(l.title)" : "\(b.start.hm) \(l.title)"
         }
         let last = today.adding(days: daysAhead)
-        let items = Array(Agenda.merge(schedule, grade: grade, extras: extras, today: today)
+        let items = Array(Agenda.merge(schedule, cohort: cohort, extras: extras, today: today)
             .filter { !$0.isSupervision && !$0.done && $0.date <= last }
             .filter { !($0.date < today && ($0.endDate ?? $0.date) > last) }
             .prefix(maxItems))
@@ -202,8 +202,8 @@ func briefMorning(_ now: Date) -> Bool {
 }
 
 /// 오늘에 걸친 일정 — 면학감독은 아래로, 그다음 시각순(마감은 같은 시각의 행사보다 앞). 몇 주씩 이어지는 상시 안내는 뺍니다.
-func todayBrief(_ schedule: [HanaScheduleEntry], grade: Int, extras: [AgendaItem], today: LocalDate) -> [AgendaItem] {
-    Agenda.merge(schedule, grade: grade, extras: extras, today: today)
+func todayBrief(_ schedule: [HanaScheduleEntry], cohort: StudentCohort, extras: [AgendaItem], today: LocalDate) -> [AgendaItem] {
+    Agenda.merge(schedule, cohort: cohort, extras: extras, today: today)
         .filter { $0.daysFrom(today) == 0 && !$0.longRunning }
         .sorted { a, b in
             if a.isSupervision != b.isSupervision { return !a.isSupervision }

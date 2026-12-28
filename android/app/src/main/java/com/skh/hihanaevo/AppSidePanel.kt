@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
@@ -54,6 +56,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skh.hihanaevo.ui.OneUiCard
+import com.skh.hihanaevo.ui.MaterialExtraIcons
+import com.skh.hihanaevo.ui.AppIcons
 import com.skh.hihanaevo.ui.isDark
 
 /**
@@ -112,6 +116,10 @@ fun AppSidePanel(
     /** 타임라인 — 홈 바로 아래. 탭이 아니라 콘텐츠 위에 덮이는 화면이라 따로 고른 상태를 받습니다. */
     timelineSelected: Boolean,
     onOpenTimeline: () -> Unit,
+    /** 폰 '전체'(⊞)에만 있던 열 곳 — 태블릿에서 열 길이 없던 것(2026-12-19 사용자 제보). */
+    onOpenWeather: () -> Unit,
+    onOpenPenalty: () -> Unit,
+    onOpenHanaNews: () -> Unit,
     showDev: Boolean,
     modifier: Modifier = Modifier,
     opaque: Boolean = false,
@@ -161,20 +169,37 @@ fun AppSidePanel(
             )
         }
         Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+        // 열 곳 목록 — 남은 높이를 다 쓰고, 넘칠 때만 스크롤(다 들어오면 움직이지 않음). 아래 묶음은 늘 맨 아래에 붙어 있습니다.
+        // 다 들어가지 않으면 먼저 항목 높이를 52→48dp 로 줄이고(가로 태블릿 800dp 에서 열 곳 10개가 꼭 들어감), 그래도 넘칠 때만 스크롤.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
+        val tight = compact || maxHeight < 52.dp * (labels.size + 4)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         labels.forEachIndexed { index, label ->
             val on = index == selected && !timelineSelected
-            PanelItem(label = label, selected = on, labelAlpha = labelAlpha, compact = compact, onClick = { onSelect(index) }) {
+            PanelItem(label = label, selected = on, labelAlpha = labelAlpha, compact = tight, onClick = { onSelect(index) }) {
                 NavIcon(index, if (on) MaterialTheme.colorScheme.onSurface else onPageVariantColor(), selected = on)
             }
             if (index == 0) {
-                PanelItem(label = "타임라인", selected = timelineSelected, labelAlpha = labelAlpha, compact = compact, onClick = onOpenTimeline) {
+                PanelItem(label = "타임라인", selected = timelineSelected, labelAlpha = labelAlpha, compact = tight, onClick = onOpenTimeline) {
                     com.skh.hihanaevo.ui.TabIconFor(com.skh.hihanaevo.ui.EVO_NAV_SLOTS[1], com.skh.hihanaevo.ui.IconStyleStore.style,
                         if (timelineSelected) MaterialTheme.colorScheme.onSurface else onPageVariantColor(), timelineSelected)
                 }
             }
         }
+        // 폰 '전체'의 나머지 — 탭이 아니라 화면 위에 덮이는 곳이라 고른 표시는 없습니다(삼성 내 파일의 '휴지통'처럼).
+        val tint = onPageVariantColor()
+        PanelItem(label = "날씨", selected = false, labelAlpha = labelAlpha, compact = tight, onClick = onOpenWeather) {
+            Icon(androidx.compose.ui.graphics.vector.rememberVectorPainter(AppIcons.block("weather") ?: MaterialExtraIcons.WbSunny), contentDescription = null, tint = tint)
+        }
+        PanelItem(label = "상벌점", selected = false, labelAlpha = labelAlpha, compact = tight, onClick = onOpenPenalty) {
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_merit), contentDescription = null, tint = tint)
+        }
+        PanelItem(label = "하나뉴스", selected = false, labelAlpha = labelAlpha, compact = tight, onClick = onOpenHanaNews) {
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_newspaper), contentDescription = null, tint = tint)
+        }
+        }
+        }
         if (compact) return@OneUiCard
-        Spacer(Modifier.weight(1f))
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             thickness = 0.8.dp,

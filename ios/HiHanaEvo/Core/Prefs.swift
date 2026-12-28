@@ -78,7 +78,11 @@ final class Prefs {
     /// 0 이면 자동(One UI 파랑).
     var accentARGB: UInt32 { didSet { d.set(Int(accentARGB), forKey: "accentColor") } }
     var appTheme: Theme { didSet { d.set(appTheme.rawValue, forKey: "appTheme") } }
-    var studentGrade: Int { didSet { d.set(studentGrade, forKey: "studentGrade") } }
+    /// 내 기수(2026-12-19, 예전엔 학년을 저장) — 학년은 날짜마다 계산해 3월 1일에 저절로 오릅니다.
+    var studentCohort: Int { didSet { d.set(studentCohort, forKey: "studentCohort") } }
+    var cohort: StudentCohort { StudentCohort(number: studentCohort) }
+    /// 오늘의 학년(1~3) — 오늘만 따지는 곳(시험 기간·신청 안내)용. 날짜가 걸린 곳은 `cohort.gradeOn(날짜)`.
+    var studentGrade: Int { Cohort.clampedGrade(studentCohort, .today()) }
     var allergyCodes: Set<Int> { didSet { d.set(allergyCodes.sorted().map(String.init).joined(separator: ","), forKey: "allergyCodes") } }
     var widgetOpacity: Int { didSet { d.set(widgetOpacity, forKey: "widgetOpacityHome") } }
     var widgetTheme: Theme { didSet { d.set(widgetTheme.rawValue, forKey: "widgetThemeHome") } }
@@ -105,7 +109,15 @@ final class Prefs {
     private init() {
         accentARGB = UInt32(truncatingIfNeeded: d.integer(forKey: "accentColor"))
         appTheme = Theme(rawValue: d.string(forKey: "appTheme") ?? "") ?? .system
-        studentGrade = min(3, max(1, d.object(forKey: "studentGrade") as? Int ?? 2))
+        // 저장한 기수 — 없으면 예전에 저장한 학년을 오늘 학년도의 기수로 한 번 옮깁니다(2학년 → 16기). 아무것도 없으면 2학년.
+        if let c = SharedContainer.defaults.object(forKey: "studentCohort") as? Int {
+            studentCohort = c
+        } else {
+            let grade = min(3, max(1, SharedContainer.defaults.object(forKey: "studentGrade") as? Int ?? 2))
+            let c = Cohort.of(grade: grade, on: .today())
+            studentCohort = c
+            SharedContainer.defaults.set(c, forKey: "studentCohort")
+        }
         allergyCodes = Set((d.string(forKey: "allergyCodes") ?? "").split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) })
         widgetOpacity = d.object(forKey: "widgetOpacityHome") as? Int ?? Self.defaultWidgetOpacity
         widgetTheme = Theme(rawValue: d.string(forKey: "widgetThemeHome") ?? "") ?? .system

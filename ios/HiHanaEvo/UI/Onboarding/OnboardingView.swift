@@ -12,20 +12,27 @@ import UserNotifications
 enum TourStore {
     /// 이 버전의 투어 — 기록이 이보다 작으면 한 번 보여 줍니다.
     // 140 → 144: 클래스룸 과제·할 일, 내 일정, 날씨, SideStore 업데이트 장을 더했습니다.
-    static let version = 144
+    // 144 → 170: 17.0 장(소개 영상, 단축 수업·잔류, 방학 시간표·길찾기, 그 밖에). 예전 투어를 본 사람에게는 이 네 장만 보여 줍니다.
+    static let version = 170
+    private static let fullTour = 144
     private static let key = "tour.version"
     static var pending: Bool { SharedContainer.defaults.integer(forKey: key) < version }
+    /// 처음 투어는 이미 봤고 새 버전 장만 볼 사람 — 오프닝 없이. 시뮬레이터 확인은 `-tour17`.
+    static var whatsNew: Bool {
+        CommandLine.arguments.contains("-tour17") || (!CommandLine.arguments.contains("-tour") && SharedContainer.defaults.integer(forKey: key) >= fullTour)
+    }
     static func markSeen() { SharedContainer.defaults.set(version, forKey: key) }
 }
 
-private enum TourPage: Hashable { case welcome, features, todo, agenda, weather, widget, display, privacy, permissions, login, classroom, update, done }
+private enum TourPage: Hashable { case welcome, features, todo, agenda, weather, widget, display, privacy, permissions, login, classroom, update, done, film17, winter17, vacation17, more17 }
 
 struct OnboardingView: View {
     let onFinish: () -> Void
     @SharedModel private var model
-    @State private var opening = true
-    @State private var page: TourPage = .welcome
-    @State private var pages: [TourPage] = [.welcome, .features, .todo, .agenda, .weather, .widget, .display, .privacy, .permissions, .login, .classroom, .update, .done]
+    private static let new17: [TourPage] = [.film17, .winter17, .vacation17, .more17]
+    @State private var opening = !TourStore.whatsNew
+    @State private var page: TourPage = TourStore.whatsNew ? .film17 : .welcome
+    @State private var pages: [TourPage] = TourStore.whatsNew ? new17 : [.welcome, .features, .todo, .agenda, .weather, .widget, .display, .privacy, .permissions, .login, .classroom, .update, .done]
     @State private var showingPrivacy = false
     @State private var login = LoginState()
     @State private var notifyGranted = false
@@ -95,7 +102,7 @@ struct OnboardingView: View {
         case .login: model.hasCredentials ? "계속" : "로그인"
         case .classroom: model.bridge.connected ? "계속" : "학교 계정으로 연결"
         case .update: "SideStore에 소스 추가"
-        case .done: "시작하기"
+        case .done, .more17: "시작하기"
         default: "계속"
         }
     }
@@ -140,6 +147,10 @@ struct OnboardingView: View {
                 case .classroom: ClassroomPage()
                 case .update: UpdateTourPage(active: page == .update)
                 case .done: DonePage()
+                case .film17: Film17Page(active: page == .film17 && !opening)
+                case .winter17: Winter17Page(active: page == .winter17)
+                case .vacation17: Vacation17Page(active: page == .vacation17)
+                case .more17: More17Page()
                 }
             }
             .padding(.horizontal, 32).padding(.top, 40).padding(.bottom, 24)
@@ -664,5 +675,107 @@ private struct UpdateTourPage: View {
             .accessibilityHidden(true)
         }
         .onChange(of: active, initial: true) { _, on in shown = on }
+    }
+}
+
+// MARK: - 17 장 — 안드로이드 New17…Page 와 같은 내용. 날짜·시각은 WinterPlan 의 값.
+
+private struct Film17Page: View {
+    let active: Bool
+    var body: some View {
+        // 아이패드 가로에서 제목·설명이 화면 밖으로 밀리지 않게 높이를 440 으로 제한합니다(아이폰은 폭이 먼저 차서 그대로).
+        TourFilm(active: active)
+            .frame(maxHeight: 440).frame(maxWidth: .infinity)
+            .accessibilityLabel("17 소개 영상. 단축 수업, 잔류와 학원이 채워지는 방학 달력, 네이버 지도 길찾기를 차례로 보여 줍니다.")
+            .padding(.top, -16).padding(.bottom, 24)
+        Head(title: "단축 수업부터 개학까지의 시간표",
+             desc: "12월 28일 단축 수업부터 3월 개학까지, 날마다 달라지는 일과를 홈과 타임라인, 위젯에서 그대로 볼 수 있습니다.")
+    }
+}
+
+private struct Winter17Page: View {
+    let active: Bool
+    private let store = WinterStore.shared
+    private let rows: [(String, String, Color)] = [
+        ("08:20–13:40", "1–7교시 (30분씩)", .blue), ("14:00–15:50", "학급특색활동", .purple), ("16:00–17:50", "주한외국공관 특강", .purple),
+    ]
+    var body: some View {
+        Head(title: "단축 수업과 잔류 일과",
+             desc: "1월 11일까지는 30분 교시와 오후 행사가 학교 일정 운영표대로 저절로 들어갑니다. 방학 동안에는 잔류 여부에 맞춰 평일·주말 잔류 일과를 보여 드립니다.") {
+            Card {
+                Text("12월 29일 화요일").font(.subheadline).foregroundStyle(.secondary)
+                ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                    HStack(spacing: 12) {
+                        Text(r.0).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 96, alignment: .leading)
+                        Capsule().fill(r.2).frame(width: 4, height: 22)
+                        Text(r.1).font(.body.weight(.semibold))
+                    }
+                    .tourEnter(active, i)
+                }
+            }
+        }
+        // 실제 설정과 같은 고르기 — 여기서 고르면 바로 적용되고 홈의 물음은 사라집니다.
+        Text("겨울방학 잔류").font(.headline).padding(.top, 28).padding(.bottom, 10)
+        MiniPanel {
+            ForEach(WinterStay.allCases, id: \.self) { s in
+                Button {
+                    store.setStay(s)
+                    WidgetBridge.reload()
+                } label: {
+                    HStack {
+                        Text(s.label).foregroundStyle(Color.primary)
+                        Spacer()
+                        Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint).opacity(store.stay == s ? 1 : 0)
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 46).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(store.stay == s ? .isSelected : [])
+                if s != WinterStay.allCases.last { Divider().padding(.leading, 16) }
+            }
+        }
+        Text(verbatim: "1기는 1/18~1/29, 2기는 2/1~2/16입니다. 앱에 보일 일과만 정하는 것이고, 학교 잔류 신청이 되지는 않습니다. 나중에 타임라인의 방학 시간표에서 바꿀 수 있습니다.")
+            .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+    }
+}
+
+private struct Vacation17Page: View {
+    let active: Bool
+    var body: some View {
+        Head(title: "한 번만 넣는 학원과 길찾기",
+             desc: "방과후 수업이나 학원은 요일과 기간을 정해 한 번만 넣으면 방학 동안 되풀이됩니다. 장소를 적어 두면 '길찾기' 단추가 생기고, 누르면 네이버 지도에서 그 장소를 찾아 줍니다.") {
+            Card {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("수학 학원")
+                        Text(verbatim: "매주 화·목 14:00–16:00 · 2/2~2/25 · 연신내역").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    // 그림이라 눌리지 않습니다 — 실제 단추(.bordered .small)와 같은 모양만.
+                    Text("길찾기").font(.subheadline).foregroundStyle(.tint).fixedSize().padding(.horizontal, 11).padding(.vertical, 5)
+                        .background(Capsule().fill(.tint.opacity(0.15)))
+                }
+            }
+            .tourEnter(active, 0)
+            .accessibilityHidden(true)
+        }
+        VStack(alignment: .leading, spacing: 24) {
+            FeatureRow(symbol: "plus.circle.fill", color: .blue, title: "넣는 곳", body_: "타임라인의 방학 시간표에서 '방학 일정 추가'를 누릅니다. 방과후 수업은 교시를 고르면 시각이 채워집니다.")
+            FeatureRow(symbol: "mappin.circle.fill", color: .red, title: "길찾기가 보이는 곳", body_: "홈의 '지금' 카드 아래, 타임라인에서 일정을 눌렀을 때, 방학 시간표 목록에서 누를 수 있습니다.")
+            FeatureRow(symbol: "building.2.fill", color: .gray, title: "학교 안 교실이라면", body_: "일정을 넣을 때 '네이버 지도 길찾기'를 끄면 단추가 보이지 않습니다.")
+        }
+        .padding(.top, 28)
+    }
+}
+
+private struct More17Page: View {
+    var body: some View {
+        Head(title: "그 밖에 달라진 것") { VersionLogo(major: 17, size: 120) }
+        VStack(alignment: .leading, spacing: 24) {
+            FeatureRow(symbol: "calendar", color: .red, title: "시험 뒤에도 이어지는 D-day", body_: "홈의 시험 D-day가 시험이 모두 끝나면 겨울방학식까지, 방학식 날부터는 개학까지 남은 날을 셉니다. 1·2학년에게 보입니다.")
+            FeatureRow(symbol: "person.2.fill", color: .green, title: "학년 대신 기수", body_: "설정에서 기수를 골라 두면 3월 1일에 학년이 저절로 올라갑니다.")
+            FeatureRow(symbol: "square.stack.3d.up.fill", color: .purple, title: "17 버전 로고", body_: "정보 화면의 로고가 감긴 비단 모양으로 바뀌었습니다.")
+        }
+        .padding(.top, 24)
     }
 }

@@ -43,6 +43,8 @@ enum Route: Hashable {
     case privacy
     case licenses
     case legal
+    /// 방학 시간표 — 겨울방학 잔류와 방학 일정(2026-12-19).
+    case vacation
 }
 
 /// 설정의 각 페이지.
@@ -181,9 +183,17 @@ final class AppModel {
     func context() -> Schedule.Context {
         _ = homeStayFixRevision
         let places = self.places
-        return Schedule.Context(week: week, holidays: holidays, placeFor: { date, slot in
+        var ctx = Schedule.Context(week: week, holidays: holidays, placeFor: { date, slot in
             places[date.iso]?[slot] ?? slot.defaultPlace
-        }, midnight: midnight, homeStay: HomeStaySchedule.compute(schedule, grade: prefs.studentGrade), outings: outingSpans(), exams: examPlan)
+        }, midnight: midnight, homeStay: HomeStaySchedule.compute(schedule, cohort: prefs.cohort), outings: outingSpans(), exams: examPlan)
+        ctx.customDays = winterDays(ctx)
+        return ctx
+    }
+
+    /// 단축 수업·방학 일과(WinterPlan) — 잔류 여부·방학 일정을 바꾸면(WinterStore.revision) 다시 계산됩니다. 화면이 보는
+    /// 어제~2주 뒤만(타임라인은 -1~+6일) — context() 는 자주 불려 방학 전체를 매번 만들지 않습니다.
+    func winterDays(_ ctx: Schedule.Context) -> [LocalDate: Schedule.CustomDay] {
+        WinterStore.shared.days(cohort: prefs.cohort, from: today.adding(days: -1), to: today.adding(days: 14), isRestDay: ctx.isRestDay)
     }
 
     /// 시험 날 판정 재료 — 하드코딩 시험 기간(내 학년)과 받아 둔 내 시험.
@@ -270,8 +280,8 @@ final class AppModel {
     var agendaExtras: [AgendaItem] {
         let hidden = classroomStore.hidden
         let hiddenPosts = Set((classroomStore.snapshot?.posts ?? []).filter { hidden.contains($0.courseId) }.map(\.id))
-        let grade = prefs.studentGrade
-        let fromBoard = boardAgenda.items().filter { $0.forGrade(grade) }.filter { item in
+        let cohort = prefs.cohort
+        let fromBoard = boardAgenda.items().filter { $0.forCohort(cohort) }.filter { item in
             guard item.source == .classroom, item.id.hasPrefix("cr:") else { return true }
             let postID = item.id.dropFirst(3).split(separator: ":").first.map(String.init) ?? ""
             return !hiddenPosts.contains(postID)
@@ -768,8 +778,10 @@ final class AppModel {
     /// (2026-12-02 점검 — 알림이 ensureBrief 와 다른 재료를 쓰지 않게 한곳으로 뺌). 여러 날을 볼 때는 [extras] 를 한 번만 계산해 넘깁니다.
     func briefInput(for day: LocalDate, extras: [AgendaItem]? = nil) -> MorningBrief.Input? {
         if !isDemo && (!hasCredentials || week == nil || schedule.isEmpty) { return nil }
-        return MorningBrief.input(today: day, blocks: Schedule.blocks(for: day, context: Schedule.Context(week: week, holidays: holidays)),
-                                  schedule: schedule, grade: prefs.studentGrade, extras: extras ?? agendaExtras)
+        var briefCtx = Schedule.Context(week: week, holidays: holidays)
+        briefCtx.customDays = winterDays(briefCtx)
+        return MorningBrief.input(today: day, blocks: Schedule.blocks(for: day, context: briefCtx),
+                                  schedule: schedule, cohort: prefs.cohort, extras: extras ?? agendaExtras)
     }
 
     /// 그날 수업이 있는지 — 귀가 기간·외박·빨간날까지 반영한 하루(blocks(for:))로 봅니다. 안드로이드 아침 알림의 '수업 없는 날' 판단과 같은 자리.

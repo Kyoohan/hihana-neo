@@ -50,19 +50,19 @@ object HomeStaySchedule {
     suspend fun refresh(context: Context): Boolean = install(
         context,
         HanaAcademicRepository.cachedSchedule(context),
-        PlanStore.studentGrade(context),
+        PlanStore.cohort(context),
     )
 
     @Volatile private var installed: Map<LocalDate, Timetable.HomeStay>? = null
 
     @Volatile private var installedHolidays: Map<LocalDate, String>? = null
 
-    suspend fun install(context: Context, entries: List<HanaScheduleEntry>, grade: Int): Boolean {
+    suspend fun install(context: Context, entries: List<HanaScheduleEntry>, cohort: StudentCohort): Boolean {
         // 포털 학사일정의 귀가·귀교에 학교 배부 학사 달력([SemesterCalendar])의 귀가·귀교를 더합니다 — 포털에서 귀가일이 빠져도 잡히게.
         // 그리고 운영 쪽에서 서버에 올린 보정([HomeStayRemote]) — 더하기는 합집합에, 빼기는 계산 직전에 그날 그 종류를 지웁니다.
         val fixes = HomeStayRemote.fixes(context)
         val marks = withFixes(withCalendar(rememberMarks(context, entries)), fixes)
-        val map = compute(marks, grade, fixes.filter { it.remove })
+        val map = compute(marks, cohort, fixes.filter { it.remove })
         // 공휴일(학사일정 빨간날)도 같은 학사일정에서 — 평일이라도 휴일 일과(1~4타임)로 바뀝니다.
         val holidays = entries.filter { it.code == HOLIDAY_CODE }.associate { it.date to it.name.trim() }
         if (map == installed && holidays == installedHolidays && Timetable.homeStayInstalled()) return false
@@ -157,9 +157,16 @@ object HomeStaySchedule {
      * 짝이 없으면 아는 날만 — 귀가만 있으면 귀가일만, 귀교만 있으면 귀교일만 — 표시하고 그 앞뒤를 추정해 비우지 않습니다.
      * [removals] — 관리자 보정의 '빼기': 그날 그 종류(귀가·귀교)를 내 학년에서 무시합니다(포털·학사 달력·보정 더하기 모두).
      */
-    internal fun compute(marks: List<Mark>, grade: Int, removals: List<HomeStayRemote.Fix> = emptyList()): Map<LocalDate, Timetable.HomeStay> {
-        val dropped = removals.filter { it.grades.isEmpty() || grade in it.grades }.map { it.date to it.leave }.toSet()
-        val mine = marks.filter { (it.grades.isEmpty() || grade in it.grades) && (it.date to it.leave) !in dropped }
+    internal fun compute(marks: List<Mark>, grade: Int, removals: List<HomeStayRemote.Fix> = emptyList()): Map<LocalDate, Timetable.HomeStay> =
+        compute(marks, { grade }, removals)
+
+    /** 기수로 — 귀가·귀교마다 그날의 내 학년으로 견줍니다(2월 귀가의 '2학년'과 3월 귀가의 '3학년'이 같은 16기). */
+    internal fun compute(marks: List<Mark>, cohort: StudentCohort, removals: List<HomeStayRemote.Fix> = emptyList()): Map<LocalDate, Timetable.HomeStay> =
+        compute(marks, cohort::gradeOn, removals)
+
+    private fun compute(marks: List<Mark>, gradeOn: (LocalDate) -> Int, removals: List<HomeStayRemote.Fix>): Map<LocalDate, Timetable.HomeStay> {
+        val dropped = removals.filter { it.grades.isEmpty() || gradeOn(it.date) in it.grades }.map { it.date to it.leave }.toSet()
+        val mine = marks.filter { (it.grades.isEmpty() || gradeOn(it.date) in it.grades) && (it.date to it.leave) !in dropped }
         val leaves = java.util.TreeSet(mine.filter { it.leave }.map { it.date })
         val returns = java.util.TreeSet(mine.filter { !it.leave }.map { it.date })
         val map = mutableMapOf<LocalDate, Timetable.HomeStay>()
@@ -197,6 +204,10 @@ fun homeStayNotice(today: LocalDate, now: LocalDateTime): HomeStayNotice? {
             if (stay == Timetable.HomeStay.LEAVE && minutes < Timetable.homeLeaveAt(today)) return null
             // 시험 날이면 '지금'은 시험 일과로 — 타임라인([Timetable] 귀가 중 처리)과 같게(2026-12-05).
             if (stay == Timetable.HomeStay.AWAY && Timetable.examDay(today) != null) return null
+            // 방학 일정이 있는 날은 첫 일정부터 마지막 일정이 끝날 때까지 '지금'에 그 일정을 — 그 밖의 시간만 귀가 안내(2026-12-19).
+            Timetable.customDay(today)?.items?.takeIf { it.isNotEmpty() }?.let { items ->
+                if (minutes >= items.minOf { it.start } && minutes < items.maxOf { it.end }) return null
+            }
             val back = Timetable.nextHomeReturn(today.plusDays(1))
             if (back == null) {
                 HomeStayNotice("편안한 귀가 보내세요", "귀교하면 일정이 다시 표시됩니다", "귀가 기간")
@@ -286,7 +297,7 @@ private suspend fun buildHomeStayExtras(
     }
 
     val exam = back?.let { date ->
-        examDday(HanaAcademicRepository.cachedSchedule(context), today, PlanStore.studentGrade(context))
+        examDday(HanaAcademicRepository.cachedSchedule(context), today, PlanStore.cohort(context))
             ?.takeIf { !it.date.isBefore(date) && !it.date.isAfter(date.plusDays(14)) }
             ?.let { it.name to it.days }
     }

@@ -193,7 +193,7 @@ internal fun TimeAxisScreen(
     kindColors: Map<Accent, Int>,
     mealDays: Map<String, DayMeals>,
     schedule: List<HanaScheduleEntry>,
-    studentGrade: Int,
+    studentCohort: StudentCohort,
     agendaExtras: List<AgendaItem>,
     boardPosts: List<HanaBoardPost>,
     classroom: ClassroomSnapshot?,
@@ -211,6 +211,8 @@ internal fun TimeAxisScreen(
     onOpenOuting: (() -> Unit)? = null,
     /** 일정 추가(+) — 보던 날로 새 일정을 엽니다. null 이면 단추를 두지 않습니다. */
     onAddEvent: ((LocalDate) -> Unit)? = null,
+    /** 방학 시간표(잔류·방학 일정) 열기 — 기말고사 뒤부터 방학 끝까지만 줍니다. */
+    onOpenVacation: (() -> Unit)? = null,
     /** 바뀌면 처음 모습(시간 배율, 오늘 지금 근처)으로 — 화면을 버리지 않고 살려 두므로, 홈으로 돌아갈 때마다 올려 줍니다. */
     resetTick: Int = 0,
 ) {
@@ -219,6 +221,8 @@ internal fun TimeAxisScreen(
     var scale by remember { mutableStateOf(AxisScale.HOUR) }
     // 하루·주 배율에서 고른 날 — 시간 배율로 내려갈 때 그날로.
     var focusDay by remember { mutableStateOf(today) }
+    // 길찾기를 켠 방학 일정을 누르면 뜨는 창.
+    var mapBlock by remember { mutableStateOf<Block?>(null) }
     val days = remember(today) { (-1..6).map { today.plusDays(it.toLong()) } }
 
     // 날마다 면학 자리와 급식(캐시) — 축에 놓을 블록·끼니.
@@ -231,7 +235,7 @@ internal fun TimeAxisScreen(
         }
     }
     val allMeals = meals + mealDays
-    val agenda = remember(schedule, studentGrade, agendaExtras, today) { Agenda.merge(schedule, studentGrade, agendaExtras, today.minusDays(1)) }
+    val agenda = remember(schedule, studentCohort, agendaExtras, today) { Agenda.merge(schedule, studentCohort, agendaExtras, today.minusDays(1)) }
 
     fun kind(accent: Accent) = Color(kindColors[accent] ?: WidgetKindColors.defaults.getValue(accent))
 
@@ -261,12 +265,13 @@ internal fun TimeAxisScreen(
             } else {
                 // '수업 중'은 지금 하는 수업에만 맞는 말 — 축엔 다른 날·다른 시각도 있어 수업은 교시와 과목만(공강은 '공강' 한 번).
                 val title = when (val k = b.kind) {
-                    is BlockKind.LessonKind -> if (k.lesson.isFree) "${k.period}교시 · 공강" else "${k.period}교시 ${k.lesson.title}"
+                    is BlockKind.LessonKind -> if (k.lesson.isFree) "${k.period}교시 · 공강" else k.lesson.periodTitle(k.period)
                     else -> b.headline
                 }
                 // 누르면 관련 화면으로 — 수업은 시간표, 면학 타임은 그 장소·타임의 신청 화면, 외출은 외출 내역.
                 val open: (() -> Unit)? = when (val k = b.kind) {
-                    is BlockKind.LessonKind -> { { onOpenTab(TabIndex.SCHEDULE) } }
+                    // 길찾기를 켠 방학 일정은 시간표에 없으니 장소와 길찾기 단추를 보여 줍니다(캘린더 앱의 일정 상세처럼).
+                    is BlockKind.LessonKind -> if (b.mapPlace != null) { { mapBlock = b } } else { { onOpenTab(TabIndex.SCHEDULE) } }
                     is BlockKind.StudyKind -> { { onOpenStudy?.invoke(date, k.session, k.place) ?: onOpenTab(TabIndex.APPLY) } }
                     is BlockKind.OutingKind -> onOpenOuting
                     else -> null
@@ -370,6 +375,22 @@ internal fun TimeAxisScreen(
         }
     }
 
+    mapBlock?.let { b ->
+        com.skh.hihanaevo.ui.OneUiDialog(
+            onDismissRequest = { mapBlock = null },
+            title = b.title,
+            buttons = listOf(
+                com.skh.hihanaevo.ui.OneUiDialogButton("닫기", { mapBlock = null }),
+                com.skh.hihanaevo.ui.OneUiDialogButton("길찾기", {
+                    b.mapPlace?.let { NaverMap.open(context, it) }
+                    mapBlock = null
+                }),
+            ),
+        ) {
+            Text("${b.timeRangeText}\n${b.mapPlace}", style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 바탕은 테마 배경색 — 사진을 흐리게 깔면 사진 밝기와 테마 글자색이 엇갈려 블록 글자가 묻혔습니다.
@@ -389,6 +410,15 @@ internal fun TimeAxisScreen(
                     Column(Modifier.weight(1f)) {
                         Text(today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN), style = MaterialTheme.typography.labelLarge, color = com.skh.hihanaevo.ui.onPageVariantColor())
                         Text("${today.monthValue}월 ${today.dayOfMonth}일", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = pageInk())
+                    }
+                    if (onOpenVacation != null) {
+                        Text(
+                            "방학 시간표",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = pageAccent(),
+                            modifier = Modifier.clip(CircleShape).clickable(onClick = onOpenVacation).padding(horizontal = 10.dp, vertical = 10.dp),
+                        )
                     }
                     if (onAddEvent != null) {
                         Box(

@@ -19,7 +19,22 @@ struct VersionLogo: View {
             plate.closeSubpath()
             let ink = Color(argb: 0xFF14233D)
             ctx.fill(plate.offsetBy(dx: 0, dy: 0.55), with: .color(ink.opacity(0.07)))
-            if major >= 16 {
+            if major >= 17 {
+                // 17 · 감긴 천 — 안드로이드 VersionLogo.kt 의 CoilSilk 와 같은 값(2026-12-22). 다음 버전도 새로 그리기 전까지 이 구조.
+                var clipped = ctx
+                clipped.clip(to: plate)
+                clipped.fill(plate, with: .linearGradient(Gradient(colors: [CoilSilk.base0, CoilSilk.base1]), startPoint: CGPoint(x: 10, y: 90), endPoint: CGPoint(x: 90, y: 10)))
+                for layer in CoilSilk.layers {
+                    let r = layer.radius
+                    let circle = Path(ellipseIn: CGRect(x: layer.center.x - r, y: layer.center.y - r, width: r * 2, height: r * 2))
+                    clipped.fill(circle.offsetBy(dx: -1.6, dy: 2), with: .color(CoilSilk.shadow.opacity(0.28)))
+                    clipped.fill(circle, with: .radialGradient(Gradient(stops: [.init(color: layer.core, location: 0), .init(color: layer.core, location: 0.55),
+                                                                                .init(color: layer.body, location: 0.86), .init(color: layer.rim, location: 1)]),
+                                                               center: layer.center, startRadius: 0, endRadius: r))
+                    clipped.stroke(circle, with: .color(.white.opacity(0.28)), lineWidth: 0.32)
+                }
+                clipped.stroke(plate, with: .linearGradient(Gradient(colors: [.white.opacity(0.24), .white.opacity(0.02)]), startPoint: CGPoint(x: 15, y: 6), endPoint: CGPoint(x: 85, y: 94)), lineWidth: 0.6)
+            } else if major == 16 {
                 // 16 · 겹친 띠 — 안드로이드 VersionLogo.kt 의 RibbonColors·띠 경로와 같은 값(2026-12-02).
                 var clipped = ctx
                 clipped.clip(to: plate)
@@ -108,6 +123,27 @@ struct VersionLogo: View {
         }
         .frame(width: size, height: size)
     }
+}
+
+/// 17 · 감긴 천 — 오른쪽 위로 말려 올라가는 비단 네 단, 남보라 밤에서 얼음빛·눈빛으로. 안드로이드 VersionLogo.kt 의 CoilSilk 와 같은 값.
+/// 가장 밝은 단은 숫자에 닿지 않는 모서리에만 둡니다(흰 숫자가 잘 읽히게).
+enum CoilSilk {
+    struct Layer {
+        let center: CGPoint
+        let radius: CGFloat
+        let rim, body, core: Color
+    }
+
+    static let base0 = Color(argb: 0xFF1B1147)
+    static let base1 = Color(argb: 0xFF2A1B78)
+    static let shadow = Color(argb: 0xFF0C0630)
+    /// 바깥(아래)부터 안쪽(위) 순서.
+    static let layers: [Layer] = [
+        Layer(center: CGPoint(x: 70, y: 16), radius: 96, rim: Color(argb: 0xFF5A3FC4), body: Color(argb: 0xFF35218C), core: Color(argb: 0xFF22145F)),
+        Layer(center: CGPoint(x: 80, y: 12), radius: 72, rim: Color(argb: 0xFF8E72EE), body: Color(argb: 0xFF5A3DC2), core: Color(argb: 0xFF38258F)),
+        Layer(center: CGPoint(x: 90, y: 6), radius: 50, rim: Color(argb: 0xFF93DDF5), body: Color(argb: 0xFF5277DB), core: Color(argb: 0xFF3F45B4)),
+        Layer(center: CGPoint(x: 98, y: -2), radius: 26.5, rim: Color(argb: 0xFFFFFFFF), body: Color(argb: 0xFFDCE6FF), core: Color(argb: 0xFFA9BBF5)),
+    ]
 }
 
 /// 16 부터의 숫자 — Outfit(OFL, 굵기 800) 0~9 윤곽을 64 높이로 옮긴 것. 안드로이드 VersionLogo.kt outfitDigits 와 같은 경로(2026-12-02).
@@ -234,6 +270,11 @@ struct AboutView: View {
                         Text("\(e.formatted(.dateTime.month().day().hour().minute().locale(Locale(identifier: "ko_KR")))) · \(left <= 0 ? "오늘" : "\(left)일 남음")")
                             .foregroundStyle(left <= 2 ? Color.orange : Color.secondary)
                     }.materialRow()
+                    // SideStore 기록을 못 읽어 설치 때 값으로 물러났으면 그렇다고 — 새로 고쳤어도 이 날짜가 그대로일 수 있어서(2026-12-19).
+                    if !SignExpiry.fromSideStore {
+                        Text("SideStore 기록을 읽지 못해 설치할 때의 만료일을 보여 줍니다. SideStore에서 새로 고쳤다면 실제로는 이보다 늦습니다.")
+                            .font(.footnote).foregroundStyle(.secondary).materialRow()
+                    }
                     if left <= 2 && AppUpdater.hasSideStore {
                         Button("SideStore에서 새로 고침") { SignExpiry.openSideStore() }.materialRow()
                     }

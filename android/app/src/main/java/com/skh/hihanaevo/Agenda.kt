@@ -41,9 +41,15 @@ data class AgendaItem(
     val academic: HanaScheduleEntry? = null,
     /** 대상 학년(1~3) — 게시글에서 AI 가 뽑은 일정만. 비어 있으면 전 학년. */
     val grades: Set<Int> = emptySet(),
+    /** [grades] 가 어느 학년도의 학년인지 — 요약 서버가 글 작성일의 학년도로 '16기'를 학년으로 바꿉니다. 없으면 그 일정 날의 학년도. */
+    val gradeYear: Int? = null,
 ) {
     /** 이 학년 학생에게 보일 일정인지 — 대상 학년이 없으면(전 학년·애매함) 늘 보입니다. */
     fun forGrade(grade: Int): Boolean = grades.isEmpty() || grade in grades
+
+    /** 이 기수에게 보일 일정인지 — 학년은 [gradeYear] 학년도 기준이라 그 해의 내 학년과 견줍니다(2월 글의 '2학년'은 3월에도 16기). */
+    fun forCohort(cohort: StudentCohort): Boolean =
+        grades.isEmpty() || (gradeYear ?: Cohort.schoolYear(date)) - 2008 - cohort.number in grades
 
     /** 며칠짜리 일정인지 — 하루짜리는 1. */
     val spanDays: Long get() = java.time.temporal.ChronoUnit.DAYS.between(date, endDate ?: date) + 1
@@ -65,11 +71,11 @@ object Agenda {
      */
     fun merge(
         schedule: List<HanaScheduleEntry>,
-        studentGrade: Int,
+        cohort: StudentCohort,
         extras: List<AgendaItem>,
         today: LocalDate,
     ): List<AgendaItem> {
-        val academic = filterSupervisionByGrade(schedule, studentGrade)
+        val academic = filterSupervisionByCohort(schedule, cohort)
             .filter { it.code != "SG02020000" } // 시설사용은 학생에게 숨김
             .filter { !it.date.isBefore(today) }
             .map { entry ->
@@ -87,6 +93,7 @@ object Agenda {
         val mine = extras.filter { it.source == AgendaSource.MINE && !(it.endDate ?: it.date).isBefore(today) }
         val others = extras
             .filter { it.source != AgendaSource.MINE }
+            .filter { it.forCohort(cohort) }
             .filter { !(it.endDate ?: it.date).isBefore(today) }
             .filter { item ->
                 val key = normalize(item.title)
@@ -159,6 +166,8 @@ object BoardAgendaStore {
         val o = JSONObject()
             .put("t", title)
             .put("u", url ?: JSONObject.NULL)
+            // 요약 서버가 학년을 매긴 학년도 — 글은 방금 받은 것이라 오늘의 학년도(작성일과 다를 일은 3월 초 며칠뿐).
+            .put("sy", Cohort.schoolYear(PlanStore.today()))
             .put("ev", JSONArray(events.map { e ->
                 JSONObject().put("title", e.title).put("date", e.date.toString()).put("end", e.end?.toString() ?: JSONObject.NULL)
                     .put("time", e.time ?: JSONObject.NULL).put("deadline", e.deadline)
@@ -192,6 +201,8 @@ object BoardAgendaStore {
             val classroom = key.startsWith("cr_")
             val category = if (classroom) null else url?.let { HanaPostApi.postIds(it) }?.let { (bmt, _) -> BoardCategory.entries.find { it.bmtIdx.toLong() == bmt }?.label }
             val arr = o.optJSONArray("ev") ?: return@forEach
+            // 기수 도입(2026-12-19) 전에 적은 글은 모두 2026학년도의 학년.
+            val gradeYear = if (o.has("sy")) o.optInt("sy") else 2026
             for (i in 0 until arr.length()) {
                 val e = arr.optJSONObject(i) ?: continue
                 val start = runCatching { LocalDate.parse(e.optString("date")) }.getOrNull() ?: continue
@@ -213,6 +224,7 @@ object BoardAgendaStore {
                     url = url,
                     // 클래스룸은 내가 듣는 수업의 글이라 학년으로 거르지 않습니다 — AI 가 '미적분2'·'물리학2'의 숫자를 학년으로 읽었습니다.
                     grades = if (classroom) emptySet() else e.optJSONArray("grades")?.let { g -> (0 until g.length()).map { g.optInt(it) }.filter { it in 1..3 }.toSet() }.orEmpty(),
+                    gradeYear = gradeYear,
                 )
             }
         }

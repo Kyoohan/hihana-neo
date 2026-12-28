@@ -112,6 +112,8 @@ struct TimeAxisView: View {
     @State private var scale: AxisScale = .hour
     @State private var focusDay = LocalDate.today()
     @State private var jumpTick = 0
+    /// 길찾기를 켠 방학 일정을 누르면 뜨는 창.
+    @State private var mapBlock: Block?
     /// 다음 한 번의 자리 옮김을 부드럽게 — 탭을 다시 눌러 지금으로 갈 때(처음 자리 잡기·'오늘' 단추는 바로).
     @State private var jumpAnimated = false
     @State private var pinchDone = false
@@ -146,7 +148,7 @@ struct TimeAxisView: View {
 
     var body: some View {
         let today = model.today
-        let agenda = Agenda.merge(model.schedule, grade: Prefs.shared.studentGrade, extras: model.agendaExtras, today: today.adding(days: -1))
+        let agenda = Agenda.merge(model.schedule, cohort: Prefs.shared.cohort, extras: model.agendaExtras, today: today.adding(days: -1))
         let end = axisEnd(today)
         VStack(spacing: 0) {
             Group {
@@ -208,6 +210,12 @@ struct TimeAxisView: View {
             if width == 0 { width = w; return }
             widthTask = Task { try? await Task.sleep(for: .milliseconds(200)); if !Task.isCancelled { width = w } }
         }
+        .alert(mapBlock?.title ?? "", isPresented: Binding(get: { mapBlock != nil }, set: { if !$0 { mapBlock = nil } }), presenting: mapBlock) { b in
+            Button("길찾기") { if let place = b.mapPlace { NaverMap.open(place) } }
+            Button("닫기", role: .cancel) {}
+        } message: { b in
+            Text(verbatim: "\(b.timeRangeText)\n\(b.mapPlace ?? "")")
+        }
         .navigationTitle("\(today.month)월 \(today.day)일")
         // 여러 날 보기는 위에 날짜 머리가 있어 큰 제목 대신 작은 제목(세로 공간을 시간 칸에).
         .navigationBarTitleDisplayMode(width >= 900 && scale == .hour ? .inline : .automatic)
@@ -226,6 +234,10 @@ struct TimeAxisView: View {
                     }
                     .accessibilityLabel("보기")
                     BarButton(title: "검색", symbol: "magnifyingglass") { model.nav.open(.portalSearch) }
+                    // 방학 시간표 — 단축 수업·방학 동안만(안드로이드 타임라인 머리의 '방학 시간표' 단추와 같은 자리).
+                    if model.today <= WinterPlan.vacationEnd {
+                        BarButton(title: "방학 시간표", symbol: "snowflake") { model.nav.open(.vacation) }
+                    }
                     // 캘린더 앱처럼 + — 보고 있던 날로 새 일정을 엽니다.
                     BarButton(title: "일정 추가", symbol: "plus") { model.nav.present(UserEventEditor(day: focusDay)) }
                 }
@@ -345,10 +357,11 @@ struct TimeAxisView: View {
             } else {
                 // '수업 중'은 지금 하는 수업에만 맞는 말 — 축엔 다른 날·시각도 있어 교시와 과목만.
                 let title: String
-                if case .lesson(let p, let l) = b.kind { title = l.isFree ? "\(p)교시 · 공강" : "\(p)교시 \(l.title)" } else { title = b.headline }
+                if case .lesson(let p, let l) = b.kind { title = l.isFree ? "\(p)교시 · 공강" : l.periodTitle(p) } else { title = b.headline }
                 let action: (() -> Void)?
                 switch b.kind {
-                case .lesson: action = { model.nav.open(.timetable) }
+                // 길찾기를 켠 방학 일정은 시간표에 없으니 장소와 길찾기 단추를 보여 줍니다(캘린더 앱의 일정 상세처럼).
+                case .lesson: action = b.mapPlace != nil ? { mapBlock = b } : { model.nav.open(.timetable) }
                 // 면학은 그 장소·타임의 신청 화면으로(2026-11-29 사용자 요청: '면학 2타임 도서관' → 도서관 좌석 신청의 2타임). 신청 화면은
                 // 오늘 타임만 다루므로 오늘 블록일 때만 그 타임을 미리 고릅니다(심야면학은 그대로). 생활관·방과후 등은 예전처럼 신청·내역.
                 case .study(let session, let place):

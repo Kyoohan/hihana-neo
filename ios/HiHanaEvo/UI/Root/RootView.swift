@@ -30,7 +30,7 @@ struct RootView: View {
     @State private var versionBlocked: String? = CommandLine.arguments.contains("-demo") ? nil : VersionPolicy.blockedMessage()
     @Environment(\.openURL) private var openURL
     /// 처음 설치했으면 오프닝과 투어 — 첫 화면부터 덮어 홈이 먼저 비치지 않게. 데모(시뮬레이터 확인용)는 `-tour` 를 줄 때만.
-    @State private var showTour = CommandLine.arguments.contains("-demo") ? CommandLine.arguments.contains("-tour") : TourStore.pending
+    @State private var showTour = CommandLine.arguments.contains("-demo") ? (CommandLine.arguments.contains("-tour") || CommandLine.arguments.contains("-tour17")) : TourStore.pending
 
     var body: some View {
         let dark = prefs.appTheme == .dark || (prefs.appTheme == .system && systemScheme == .dark)

@@ -88,8 +88,8 @@ fun DevTab(
             )
             OneUiDivider()
             OneUiListItem(
-                title = "새 기능 투어 (14.x·15.0·15.1 → 15.2)",
-                subtitle = "오프닝 없이 — (14.3 투어를 못 봤으면 클래스룸 과제·내 일정·날씨·그 밖에) · 하루 전체 Now Bar (+ 막대 모양 고르기) · 외출·외박 승인 알림 · 그 밖에 (+ 권한) (+ 클래스룸 미연결이면 연결)",
+                title = "새 기능 투어 (→ 17)",
+                subtitle = "오프닝 없이 — 소개 영상 · 단축 수업과 잔류 고르기 · 방학 시간표와 길찾기 · 그 밖에 (+ 14.3·15 투어를 못 봤으면 그 장들) (+ 권한) (+ 클래스룸 미연결이면 연결)",
                 onClick = { onStartTour(TourKind.WHATS_NEW) },
             )
             OneUiDivider()

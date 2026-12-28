@@ -454,6 +454,8 @@ object HanaTimetableSync {
         HomeStaySchedule.ensureInstalled(context)
         // 시험 날도 — 날이 바뀌면 다시 계산해 전날 1타임 자리를 자습 자리로 씁니다.
         runCatching { ExamSchedule.ensureInstalled(context) }
+        // 기말고사 뒤 단축 수업·방학 일과도.
+        runCatching { WinterSchedule.ensureInstalled(context) }
         // 외출·외박도 — 그동안엔 외출 블록이 대신 보입니다.
         OutingSchedule.ensureInstalled(context)
         if (Timetable.fetchedWeek() != null) return

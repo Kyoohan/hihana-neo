@@ -37,6 +37,21 @@ enum SemesterCalendar {
         ExamTerm(name: "기말고사", start: d(2026, 12, 14), end: d(2026, 12, 18), grades: lower),
     ]
 
+    /// 겨울방학식(학사일정 원문, 1·2학년) — 아래 귀가 표의 1/11.
+    static let winterBreakCeremony = LocalDate(year: 2027, month: 1, day: 11)
+    /// 2027학년도 개학 — 포털 학사일정 "개학일"(공식 학사일정, 2026-12-19 확인).
+    static let nextTermStart = LocalDate(year: 2027, month: 3, day: 2)
+
+    /// 시험이 끝난 뒤의 D-day — 겨울방학식 전날까지는 방학식, 방학식 날부터 개학 날까지는 개학(사용자 요청: '겨울방학식이 되면
+    /// 개학일로'). 1·2학년만 — 3학년은 12/11 완전귀가라 방학식이 없습니다. 내 학년 시험이 남았거나 개학이 지났으면 nil.
+    /// (위젯에도 들어가는 파일이라 화면용 `ExamDday` 는 Academic.swift 의 `breakDday` 가 만듭니다.)
+    static func breakTarget(today: LocalDate, grade: Int) -> (name: String, date: LocalDate, label: String)? {
+        guard lower.contains(grade), nextExamTerm(from: today, grade: grade) == nil else { return nil }
+        if today < winterBreakCeremony { return ("겨울방학식", winterBreakCeremony, "방학식까지") }
+        if today <= nextTermStart { return ("개학", nextTermStart, "개학까지") }
+        return nil
+    }
+
     static let homeMarks: [HomeMark] = [
         HomeMark(date: d(2026, 8, 17), leave: false, grades: all),
         HomeMark(date: d(2026, 9, 4), leave: true, grades: all), HomeMark(date: d(2026, 9, 6), leave: false, grades: all),
